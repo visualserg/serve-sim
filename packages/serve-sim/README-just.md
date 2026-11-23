@@ -98,6 +98,94 @@ It freezes the whole bar rather than only the clock, since a carrier name or a b
 
 The clock comes out `09:41`, not Apple's `9:41`, and that is `simctl` rather than the device: it parses whatever `--time` is given and stores it zero-padded. `9:41`, `9:41 AM`, `9:41am`, a full ISO timestamp and a leading space all land on the same stored `09:41`, under a US locale forced on the call as much as under any other. Switching the device to 12-hour time changes the real clock but not the override, and patching the stored string in `data/Library/SpringBoard/StatusBarOverrides.archive` does not survive: SpringBoard does not read it back on restart.
 
+## Scripted takes
+
+A playbook is a take written down, so it can be played again: a folder holding `playbook.json` and every file it names.
+
+```
+my-reel/
+  playbook.json
+  before.png     put into the photo library before the take
+  after.png      handed to the app (here, what its processing mock returns)
+  out/           takes land here
+```
+
+The file says what to prepare and then what to do. The full reference is the comment-annotated types in `src/fork/playbook-format.ts`; a short one:
+
+```json
+{
+  "version": 1,
+  "device": "reel-base",
+  "expect": { "language": "en", "screen": [402, 874] },
+  "sameSize": ["before.png", "after.png"],
+  "prepare": {
+    "statusBar": "9:41",
+    "photos": ["before.png"],
+    "app": {
+      "bundleId": "com.example.app",
+      "permissions": ["photos"],
+      "files": { "result": "after.png" },
+      "overrides": { "mockResult": "${files.result}" },
+      "prefs": { "locale": "en" }
+    }
+  },
+  "steps": [
+    { "type": "launch" },
+    { "type": "wait", "until": { "id": "pick-photo" }, "timeout": 20000 },
+    { "type": "tap", "target": { "id": "pick-photo" } },
+    { "type": "wait", "until": { "role": "image" }, "timeout": 20000 },
+    { "type": "wait", "ms": 700 },
+    { "type": "tap", "target": { "role": "image", "nth": 0 } },
+    { "type": "wait", "ms": 800 },
+    { "type": "drag", "space": "content", "contentSize": [822, 1247], "points": [[400, 600, 0], [430, 610, 80]] },
+    { "type": "tap", "target": { "label": "Done" } }
+  ]
+}
+```
+
+Steps are `launch`, `tap`, `drag`, `wait` (for `ms`, or `until` an element appears, or with `gone` leaves) and `button`. A target is an accessibility `id`, a `label` (or one line of it), a `role` with `nth` counted in reading order, a `point` on screen, or nothing for the whole screen. A drag's points carry their own time in ms, so its speed is the author's; they are fractions of the screen, fractions of the target's frame, or pixels of `content` fitted into the target as `contain` does, which is how a stroke drawn on a photo is given without knowing the device.
+
+```sh
+serve-sim play my-reel --check        # check the file, touch nothing
+serve-sim play my-reel --no-record    # play on the running server's simulator
+serve-sim play my-reel                # play and record: my-reel/out/take-<time>/
+```
+
+The check is strict: an unknown key, step or version, a path leaving the folder, a missing file, a time that does not rise, a point outside its space or images in `sameSize` of different sizes are all reported at once, each with its place (`steps[12].points[3]`). While playing, a target that matches nothing or more than one element stops the take and names what is on screen instead; nothing is tapped on a guess. Every stroke in a run of drags is checked before the first is drawn: one that would start on another element (a button over the canvas) stops the take with nothing drawn.
+
+Each take is a folder laid out like a toolbar capture:
+
+```
+out/take-2026-11-24-00-37-43/
+  take-2026-11-24-00-37-43.mp4               the recording
+  take-2026-11-24-00-37-43-with-cursor.mp4   with a circle on every touch
+  take-2026-11-24-00-37-43.index.jsonl       the recording index
+  steps.jsonl     every step's span in movie seconds, for the edit
+  pointer-track.json
+  play.log
+```
+
+A take that fails is kept too, in a folder ending in `-failed`, the finger lifted and the command exiting 1 with the step and the reason.
+
+### A fresh simulator for every take
+
+`serve-sim play` plays on whatever the simulator holds, so a second take starts where the first left off: the result it saved now sits in the photo library, the slider stays where it was moved. `just play` starts every take from the same place by cloning a reference simulator, preparing the clone as the playbook says (status bar, appearance, photos, permissions, the app's files copied into its container with their paths substituted into the overrides, prefs), recording the take, and deleting the clone:
+
+```sh
+just reel-base reel-base ~/path/to/flutter-project   # once: create it, set its language, install the app
+just play my-reel                                    # clone, prepare, record, delete
+just play my-reel --keep                             # leave the clone booted, to look at what went wrong
+```
+
+Only a shut-down simulator can be cloned, so `reel-base` shuts it down again; running it again puts a new build on it. The helper for the clone is started from `dist/`, so `just build` once first.
+
+What the takes taught:
+
+- The accessibility tree's order is not the screen's. The system photo picker listed a grid's third column first, which is why `nth` counts top to bottom, then left to right.
+- A Flutter identifier reaches iOS only from `Semantics(container: true, identifier: ...)` around something with a label. Around a canvas or a panel it shows up nowhere, and a `Slider` reports only its thumb's frame: target such things by role, or give their coordinates.
+- A wait for an element can succeed mid-animation, with the previous screen still in the tree. The pause before a tap on an element, and before a run of strokes, reads the screen again, so both act on where things settled.
+- On an iOS 27 reference, a photo added last was the newest in the library and the picker showed it first, take after take. Another runtime, or a library with newer photos, may put it elsewhere: look once at where it lands, then target that cell.
+
 ## Checks
 
 `just check` runs typecheck, lint and tests together; `just typecheck`, `just lint` and `just test` run them separately.

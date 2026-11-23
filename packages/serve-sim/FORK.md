@@ -22,19 +22,21 @@ The browser downloads nothing for such a take, so there is no second copy loose 
 
 The cursor pass starts on its own once the folder is written. It needs `bun` and `ffmpeg` on the host and runs only when the server was started from this repo, where the script sits next to it. The folder is on the host even when the page is open on another machine. Recordings started elsewhere (`serve-sim record`, another tab) get no folder and download as upstream's do: the page that started a recording is the only one that saw its pointer. A take whose folder cannot be written falls back to the plain download too.
 
+A playbook is a take written down: a folder with `playbook.json` and the files it names, which `serve-sim play` plays on the simulator while recording it, touches drawn on as iOS's touch indicator. `just play` runs each take on a fresh clone of a reference simulator, so no take inherits what an earlier one left behind. How to write and run one is in [README-just.md](./README-just.md#scripted-takes).
+
 ## Where the code lives
 
 Everything the fork owns sits in places upstream never writes to:
 
 ```
-packages/serve-sim/src/fork/          server: capture folder, track format, alignment
+packages/serve-sim/src/fork/          server: capture folder, track format, alignment; the playbook player
 packages/serve-sim/src/client/fork/   page: pointer track, recording sidecar, viewer tweaks
-packages/serve-sim/scripts/fork/      the overlay that burns the cursor in
+packages/serve-sim/scripts/fork/      the overlay that burns the cursor in; the take runner behind `just play`
 packages/serve-sim/src/__tests__/fork-*.test.ts(x)
 justfile, README-just.md, FORK.md
 ```
 
-Upstream files are touched only at seams: a line or two, each tagged with a `fork:` comment, that hand control to the fork's code. `just seams` lists them all, `just footprint` shows which upstream files they are in and how many lines each. The fork's viewer tweaks hang off attributes upstream already renders (`touch-indicator`, `data-sim-resize-handle`) through a stylesheet, so they need no seam at all.
+Upstream files are touched only at seams: a line or two, each tagged with a `fork:` comment, that hand control to the fork's code. `serve-sim play` is registered on the CLI by one such seam in `src/index.ts`, which also hands it the CLI's own lookup of running servers. `just seams` lists them all, `just footprint` shows which upstream files they are in and how many lines each. The fork's viewer tweaks hang off attributes upstream already renders (`touch-indicator`, `data-sim-resize-handle`) through a stylesheet, so they need no seam at all.
 
 Where upstream offers a way in, the fork uses it rather than adding one: the Recording Saved card is pointed at the capture folder through its own `locate` option, and the fork's server modules are published by one `src/fork/*.ts` entry in `files`.
 
