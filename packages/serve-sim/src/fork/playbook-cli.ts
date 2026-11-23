@@ -6,6 +6,7 @@ import type { Command } from "commander";
 import { readFileSync } from "fs";
 import { join, resolve } from "path";
 import { PLAYBOOK_FILE, type Playbook } from "./playbook-format";
+import type { TouchFrame } from "./playbook-geometry";
 import { folderFiles, validatePlaybook } from "./playbook-validate";
 
 /** What `play` needs from the running server of a device. */
@@ -46,11 +47,12 @@ export function loadPlaybook(folder: string): Playbook {
 export function registerPlaybookCommand(program: Command, deps: PlaybookCliDeps): void {
   program
     .command("play")
-    .description("Play a playbook folder on the simulator while recording it (--check: only check the file)")
+    .description("Play a playbook folder on the simulator while recording it, into <folder>/out/take-<time>/")
     .argument("<folder>", "Folder holding playbook.json and the files it names")
     .option("--check", "Check the playbook and exit, touching nothing")
+    .option("--no-record", "Play the steps without recording (while working on a playbook)")
     .option("-d, --device <udid>", "Target a specific simulator by udid (default: the first running server)")
-    .action(async (folder: string, opts: { check?: boolean; device?: string }) => {
+    .action(async (folder: string, opts: { check?: boolean; record: boolean; device?: string }) => {
       const playbook = loadPlaybook(folder);
       if (opts.check) {
         console.log(`ok: ${playbook.steps.length} step${playbook.steps.length === 1 ? "" : "s"}`);
@@ -61,14 +63,19 @@ export function registerPlaybookCommand(program: Command, deps: PlaybookCliDeps)
         console.error(`serve-sim play: no serve-sim server${opts.device ? ` for ${opts.device}` : ""}. Start one first: serve-sim --detach${opts.device ? ` ${opts.device}` : ""}`);
         process.exit(1);
       }
-      process.exitCode = await play(playbook, server);
+      process.exitCode = await play(resolve(folder), playbook, server, opts.record);
     });
 }
 
-async function play(playbook: Playbook, server: PlaybookServer): Promise<number> {
+async function play(folder: string, playbook: Playbook, server: PlaybookServer, record: boolean): Promise<number> {
   const { connectDevice } = await import("./playbook-device");
   const { runPlaybook } = await import("./playbook-run");
-  const runner = await connectDevice(server, { log: (line) => console.log(line) });
+  const { recordTake } = await import("./playbook-take");
+  let onSent: ((frame: TouchFrame, wallMs: number) => void) | undefined;
+  const runner = await connectDevice(server, {
+    log: (line) => console.log(line),
+    onSent: (frame, wallMs) => onSent?.(frame, wallMs),
+  });
   const abort = new AbortController();
   const onSigint = () => {
     console.error("serve-sim play: stopping");
@@ -76,16 +83,31 @@ async function play(playbook: Playbook, server: PlaybookServer): Promise<number>
     runner.link.release();
   };
   process.once("SIGINT", onSigint);
+  const failed = (failedStep: number, reason: string) => {
+    const step = playbook.steps[failedStep];
+    console.error(`serve-sim play: ${step ? `step ${failedStep + 1} (${step.type}${step.note ? `, ${step.note}` : ""}) failed: ` : ""}${reason}`);
+  };
   try {
-    const result = await runPlaybook(playbook, runner, abort.signal);
-    if (!result.ok) {
-      const step = playbook.steps[result.failedStep]!;
-      console.error(`serve-sim play: step ${result.failedStep + 1} (${step.type}${step.note ? `, ${step.note}` : ""}) failed: ${result.reason}`);
-      return 1;
+    if (!record) {
+      const result = await runPlaybook(playbook, runner, abort.signal);
+      if (!result.ok) { failed(result.failedStep, result.reason); return 1; }
+      const seconds = (result.steps.at(-1)!.endedAt - result.steps[0]!.startedAt) / 1000;
+      console.log(`played ${result.steps.length} steps in ${seconds.toFixed(1)} s`);
+      return 0;
     }
-    const seconds = (result.steps.at(-1)!.endedAt - result.steps[0]!.startedAt) / 1000;
-    console.log(`played ${result.steps.length} steps in ${seconds.toFixed(1)} s`);
-    return 0;
+    const take = await recordTake(folder, playbook, server, {
+      log: (line) => console.log(line),
+      play: (sent, log) => {
+        onSent = sent;
+        return runPlaybook(playbook, { ...runner, log }, abort.signal);
+      },
+    });
+    console.log(`${take.ok ? "take saved" : "failed take saved"}: ${take.dir}`);
+    if (take.touches) console.log(`  with touches: ${take.touches}`);
+    return take.ok ? 0 : 1;
+  } catch (error) {
+    console.error(`serve-sim play: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
   } finally {
     process.off("SIGINT", onSigint);
     runner.link.close();
