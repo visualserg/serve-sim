@@ -1,0 +1,225 @@
+import { describe, expect, test } from "bun:test";
+import type { Playbook, PlaybookStep } from "../fork/playbook-format";
+import type { TouchFrame } from "../fork/playbook-geometry";
+import type { HidLink } from "../fork/playbook-sender";
+import { runPlaybook, type RunnerDeps } from "../fork/playbook-run";
+import type { Snapshot, SnapshotNode } from "../fork/playbook-targets";
+
+const screen = { width: 402, height: 874 };
+const node = (role: string, x: number, y: number, w: number, h: number, extra: Partial<SnapshotNode> = {}): SnapshotNode =>
+  ({ role, frame: { x, y, w, h }, ...extra });
+
+// A small app, with neutral names: home → system picker → editor → result.
+const screens: Record<string, Snapshot> = {
+  blank: { screen, nodes: [] },
+  home: { screen, nodes: [node("text", 16, 784, 370, 56, { label: "choose photo", id: "pick-photo" })] },
+  picker: {
+    screen,
+    nodes: [
+      node("button", 20, 92, 36, 36, { label: "Cancel", id: "Cancel" }),
+      node("image", 0, 150, 133, 133, { label: "Photo" }),
+      node("image", 135, 150, 133, 133, { label: "Photo" }),
+    ],
+  },
+  editor: {
+    screen,
+    nodes: [
+      node("text", 16, 66, 44, 44, { label: "Back" }),
+      node("slider", 123, 718, 48, 48),
+      node("text", 288, 789, 89, 48, { label: "next" }),
+      node("group", 0, 0, 402, 874, { label: "Editor" }), // a container holding everything
+    ],
+  },
+  result: { screen, nodes: [node("text", 307, 791, 52, 46, { label: "save\nSave" })] },
+};
+
+/** A fake device: taps move between screens; time only moves when slept. */
+function fakeDevice(opts: { snapshotMs?: number; failPlayAt?: number } = {}) {
+  let at = "blank";
+  let clock = 1_000_000;
+  const plays: TouchFrame[][] = [];
+  const log: string[] = [];
+  let snapshots = 0;
+  let released = 0;
+  const launched: string[] = [];
+  const nextScreen = (frames: TouchFrame[]) => {
+    const [x, y] = [frames[0]!.x * 402, frames[0]!.y * 874];
+    if (at === "home" && y > 784) at = "picker";
+    else if (at === "picker" && y > 150 && y < 283) at = "editor";
+    else if (at === "editor" && x > 288 && y > 789) at = "result";
+  };
+  const link: HidLink = {
+    async play(frames) {
+      if (opts.failPlayAt !== undefined && plays.length === opts.failPlayAt) throw new Error("the simulator did not take the input");
+      plays.push(frames);
+      if (frames.length === 2) nextScreen(frames);
+    },
+    async button() { at = "home"; },
+    release() { released++; },
+    close() {},
+  };
+  const deps: RunnerDeps = {
+    async snapshot() {
+      snapshots++;
+      clock += opts.snapshotMs ?? 0;
+      return screens[at]!;
+    },
+    link,
+    async launch(bundleId) { launched.push(bundleId); at = "home"; },
+    log: (line) => log.push(line),
+    async sleep(ms) { clock += ms; },
+    now: () => clock,
+  };
+  return { deps, plays, log, launched, get snapshots() { return snapshots; }, get released() { return released; }, get at() { return at; } };
+}
+
+const stroke = (x: number, y: number): PlaybookStep => ({
+  type: "drag",
+  space: "content",
+  contentSize: [822, 1247],
+  fit: "contain",
+  points: [[x, y, 0], [x + 10, y, 40], [x + 20, y + 5, 80]],
+});
+
+function playbook(steps: PlaybookStep[]): Playbook {
+  return { version: 1, prepare: { app: { bundleId: "com.example.app" } }, steps };
+}
+
+const journey: PlaybookStep[] = [
+  { type: "launch" },
+  { type: "wait", until: { id: "pick-photo" }, timeout: 5000 },
+  { type: "tap", target: { id: "pick-photo" } },
+  { type: "wait", until: { role: "image", nth: 1 }, timeout: 5000 },
+  { type: "tap", target: { role: "image", nth: 1 } },
+  { type: "wait", until: { label: "next" }, timeout: 5000 },
+  { type: "drag", space: "screen", points: [[0.364, 0.849, 0], [0.39, 0.849, 300]] },
+  { type: "wait", ms: 150 },
+  stroke(600, 600),
+  { type: "wait", ms: 150 },
+  stroke(620, 640),
+  { type: "tap", target: { label: "next" } },
+  { type: "wait", until: { label: "Save" }, timeout: 5000 },
+];
+
+describe("runPlaybook", () => {
+  test("plays a whole journey: launch, picker, strokes, result", async () => {
+    const device = fakeDevice();
+    const result = await runPlaybook(playbook(journey), device.deps);
+    expect(result.ok).toBe(true);
+    expect(device.launched).toEqual(["com.example.app"]);
+    expect(device.at).toBe("result");
+    // Taps hit element centers.
+    expect(device.plays[0]![0]).toMatchObject({ type: "begin", x: 201 / 402, y: 812 / 874 });
+    expect(device.plays[1]![0]).toMatchObject({ x: 201.5 / 402, y: 216.5 / 874 });
+    // The stroke lands where contain puts the photo: 402 wide, centered vertically.
+    const scale = 402 / 822;
+    const top = (874 - 1247 * scale) / 2;
+    expect(device.plays[3]![0]!.x).toBeCloseTo((600 * scale) / 402, 9);
+    expect(device.plays[3]![0]!.y).toBeCloseTo((top + 600 * scale) / 874, 9);
+    expect(device.log).toHaveLength(journey.length);
+    expect(device.log[8]).toBe("[ 9/13] drag content, 3 points, 0.08 s");
+  });
+
+  test("a run of strokes shares one snapshot; the screen is read again only after a tap", async () => {
+    const device = fakeDevice();
+    await runPlaybook(playbook(journey), device.deps);
+    // One per wait until. The slider drag, the strokes and the tap on next all
+    // reuse the editor's snapshot: drags do not change the screen.
+    expect(device.snapshots).toBe(4);
+  });
+
+  test("records every step's span on the host clock", async () => {
+    const device = fakeDevice();
+    const result = await runPlaybook(playbook([{ type: "wait", ms: 100 }, { type: "wait", ms: 50, note: "settle" }]), device.deps);
+    expect(result.steps).toEqual([
+      { index: 0, type: "wait", startedAt: 1_000_000, endedAt: 1_000_100 },
+      { index: 1, type: "wait", note: "settle", startedAt: 1_000_100, endedAt: 1_000_150 },
+    ]);
+  });
+
+  test("a stroke that would start on a button fails the run before any stroke is drawn", async () => {
+    const device = fakeDevice();
+    // The photo's top-left corner sits at 0,132 pt; put a button over it.
+    const editor = screens.editor!;
+    const back = editor.nodes[0]!;
+    editor.nodes[0] = node("text", 0, 120, 60, 44, { label: "Back" });
+    const corner: PlaybookStep = { ...stroke(0, 0), points: [[30, 0, 0], [40, 0, 40]] } as PlaybookStep;
+    try {
+      const steps = [...journey.slice(0, 6), stroke(600, 600), { type: "wait", ms: 150 } as PlaybookStep, corner, stroke(650, 600)];
+      const result = await runPlaybook(playbook(steps), device.deps);
+      expect(result).toMatchObject({ ok: false, failedStep: 6, reason: "step 9 would start at 15,132 pt, on Back; a touch there would not draw" });
+      expect(device.plays).toHaveLength(2); // the two taps, and no stroke at all
+    } finally {
+      editor.nodes[0] = back;
+    }
+  });
+
+  test("a container holding the whole photo is not in a stroke's way", async () => {
+    const device = fakeDevice();
+    const result = await runPlaybook(playbook([...journey.slice(0, 6), stroke(400, 600)]), device.deps);
+    expect(result.ok).toBe(true);
+  });
+
+  test("a target that is not there fails the step with what is on screen", async () => {
+    const device = fakeDevice();
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "settings" } }]), device.deps);
+    expect(result).toMatchObject({ ok: false, failedStep: 1, reason: 'no element with id "settings" (on screen: "pick-photo")' });
+    expect(device.released).toBe(1);
+  });
+
+  test("wait until gives up at its timeout", async () => {
+    const device = fakeDevice();
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "wait", until: { label: "Save" }, timeout: 1000 }]), device.deps);
+    expect(result).toMatchObject({ ok: false, failedStep: 1, reason: 'label "Save" did not appear after 1000 ms' });
+  });
+
+  test("wait until treats a screen that cannot be read yet as not there yet", async () => {
+    const device = fakeDevice();
+    let failures = 2;
+    const snapshot = device.deps.snapshot;
+    device.deps.snapshot = async () => {
+      if (failures-- > 0) throw new Error("native AX returned 0 elements in 0x0 AX space");
+      return snapshot();
+    };
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "wait", until: { id: "pick-photo" }, timeout: 5000 }]), device.deps);
+    expect(result.ok).toBe(true);
+  });
+
+  test("a screen that stays unreadable says why the wait gave up", async () => {
+    const device = fakeDevice();
+    device.deps.snapshot = async () => { throw new Error("native AX returned 0 elements in 0x0 AX space"); };
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "wait", until: { id: "pick-photo" }, timeout: 600 }]), device.deps);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'id "pick-photo" did not appear after 600 ms (the screen could not be read: native AX returned 0 elements in 0x0 AX space)',
+    });
+  });
+
+  test("wait until gone waits for the element to leave", async () => {
+    const device = fakeDevice();
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "wait", until: { id: "pick-photo" }, gone: true, timeout: 600 }]), device.deps);
+    expect(result).toMatchObject({ ok: false, reason: 'id "pick-photo" still on screen after 600 ms' });
+  });
+
+  test("a pause reads a stale screen meanwhile, and says so when the read takes longer", async () => {
+    const device = fakeDevice({ snapshotMs: 450 });
+    await runPlaybook(playbook([{ type: "launch" }, { type: "wait", ms: 150 }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
+    expect(device.snapshots).toBe(1);
+    expect(device.log).toContain("  note: reading the screen took 600 ms, longer than this 150 ms wait");
+  });
+
+  test("input the device refuses fails the step and lifts the finger", async () => {
+    const device = fakeDevice({ failPlayAt: 0 });
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
+    expect(result).toMatchObject({ ok: false, failedStep: 1, reason: "the simulator did not take the input" });
+    expect(device.released).toBe(1);
+  });
+
+  test("a stop request ends the run at the next step", async () => {
+    const device = fakeDevice();
+    const abort = new AbortController();
+    abort.abort();
+    const result = await runPlaybook(playbook([{ type: "wait", ms: 10 }]), device.deps, abort.signal);
+    expect(result).toMatchObject({ ok: false, failedStep: 0, reason: "stopped" });
+  });
+});

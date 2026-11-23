@@ -43,20 +43,51 @@ export function loadPlaybook(folder: string): Playbook {
   return result.playbook;
 }
 
-export function registerPlaybookCommand(program: Command, _deps: PlaybookCliDeps): void {
+export function registerPlaybookCommand(program: Command, deps: PlaybookCliDeps): void {
   program
     .command("play")
     .description("Play a playbook folder on the simulator while recording it (--check: only check the file)")
     .argument("<folder>", "Folder holding playbook.json and the files it names")
     .option("--check", "Check the playbook and exit, touching nothing")
-    .option("-d, --device <udid>", "Target a specific simulator (udid or name)")
-    .action((folder: string, opts: { check?: boolean; device?: string }) => {
+    .option("-d, --device <udid>", "Target a specific simulator by udid (default: the first running server)")
+    .action(async (folder: string, opts: { check?: boolean; device?: string }) => {
       const playbook = loadPlaybook(folder);
       if (opts.check) {
         console.log(`ok: ${playbook.steps.length} step${playbook.steps.length === 1 ? "" : "s"}`);
         return;
       }
-      console.error("serve-sim play: playing is not built yet; use --check");
-      process.exit(1);
+      const server = deps.serverFor(opts.device);
+      if (!server) {
+        console.error(`serve-sim play: no serve-sim server${opts.device ? ` for ${opts.device}` : ""}. Start one first: serve-sim --detach${opts.device ? ` ${opts.device}` : ""}`);
+        process.exit(1);
+      }
+      process.exitCode = await play(playbook, server);
     });
+}
+
+async function play(playbook: Playbook, server: PlaybookServer): Promise<number> {
+  const { connectDevice } = await import("./playbook-device");
+  const { runPlaybook } = await import("./playbook-run");
+  const runner = await connectDevice(server, { log: (line) => console.log(line) });
+  const abort = new AbortController();
+  const onSigint = () => {
+    console.error("serve-sim play: stopping");
+    abort.abort();
+    runner.link.release();
+  };
+  process.once("SIGINT", onSigint);
+  try {
+    const result = await runPlaybook(playbook, runner, abort.signal);
+    if (!result.ok) {
+      const step = playbook.steps[result.failedStep]!;
+      console.error(`serve-sim play: step ${result.failedStep + 1} (${step.type}${step.note ? `, ${step.note}` : ""}) failed: ${result.reason}`);
+      return 1;
+    }
+    const seconds = (result.steps.at(-1)!.endedAt - result.steps[0]!.startedAt) / 1000;
+    console.log(`played ${result.steps.length} steps in ${seconds.toFixed(1)} s`);
+    return 0;
+  } finally {
+    process.off("SIGINT", onSigint);
+    runner.link.close();
+  }
 }

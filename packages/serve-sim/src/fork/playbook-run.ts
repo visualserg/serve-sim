@@ -1,0 +1,203 @@
+// fork: plays a checked playbook's steps against one device. Everything the
+// steps need from the outside (accessibility snapshots, the input link, the
+// app launch, the clock) comes in through RunnerDeps, so the order of things
+// is tested without a simulator.
+//
+// Snapshots cost about half a second, so they are read when the screen may
+// have changed (after a launch, tap or button) and, where the playbook
+// allows, during its pauses. Strokes do not move the screen, so a run of
+// drags shares one snapshot, and every content drag in that run is checked
+// against it before the first one touches the screen.
+
+import type { Playbook, PlaybookStep, PlaybookTarget } from "./playbook-format";
+import { dragFrames, dragOnScreen, tapFrames, type Rect } from "./playbook-geometry";
+import type { HidLink } from "./playbook-sender";
+import { describeTarget, elementsAt, findTarget, type Snapshot } from "./playbook-targets";
+
+export interface RunnerDeps {
+  snapshot(): Promise<Snapshot>;
+  link: HidLink;
+  launch(bundleId: string): Promise<void>;
+  log(line: string): void;
+  sleep(ms: number): Promise<void>;
+  /** Host clock, ms since epoch. */
+  now(): number;
+}
+
+export interface StepRecord {
+  index: number;
+  type: PlaybookStep["type"];
+  note?: string;
+  startedAt: number;
+  endedAt: number;
+  error?: string;
+}
+
+export type RunResult =
+  | { ok: true; steps: StepRecord[] }
+  | { ok: false; steps: StepRecord[]; failedStep: number; reason: string };
+
+/** How often `wait until` looks again. */
+export const UNTIL_POLL_MS = 300;
+
+class StepError extends Error {}
+
+export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?: AbortSignal): Promise<RunResult> {
+  const steps = playbook.steps;
+  const records: StepRecord[] = [];
+  let snapshot: Snapshot | null = null;
+  let stale = true;
+  /** Steps whose start was already checked against the current screen. */
+  let checkedThrough = -1;
+
+  const fresh = async (): Promise<Snapshot> => {
+    snapshot = await deps.snapshot();
+    stale = false;
+    return snapshot;
+  };
+  const current = async (): Promise<Snapshot> => (stale || !snapshot ? fresh() : snapshot);
+
+  const frameOf = (snap: Snapshot, target: PlaybookTarget | undefined): Rect => {
+    if (!target) return { x: 0, y: 0, w: snap.screen.width, h: snap.screen.height };
+    const match = findTarget(snap, target);
+    if (!match.ok) throw new StepError(match.reason);
+    return match.frame;
+  };
+
+  /** Where a content drag starts, in screen points, and the content's own rect. */
+  const startOf = (snap: Snapshot, step: Extract<PlaybookStep, { type: "drag" }>) => {
+    const frame = frameOf(snap, step.target);
+    const [x, y] = dragOnScreen([step.points[0]!], step.space, frame, snap.screen, step.contentSize)[0]!;
+    const [cw, ch] = step.contentSize!;
+    const scale = Math.min(frame.w / cw, frame.h / ch);
+    const content: Rect = { x: frame.x + (frame.w - cw * scale) / 2, y: frame.y + (frame.h - ch * scale) / 2, w: cw * scale, h: ch * scale };
+    return { x: x * snap.screen.width, y: y * snap.screen.height, frame, content };
+  };
+
+  /** A content drag must not start on another element lying over its content. */
+  const checkStarts = (snap: Snapshot, from: number) => {
+    for (let i = from; i < steps.length; i++) {
+      const step = steps[i]!;
+      if (step.type === "wait" && "ms" in step) continue;
+      if (step.type !== "drag") break;
+      checkedThrough = i;
+      if (step.space !== "content") continue;
+      const { x, y, frame, content } = startOf(snap, step);
+      const covering = elementsAt(snap, x, y, frame).filter((n) => {
+        // Containers holding the whole content are not in its way.
+        const f = n.frame;
+        return !(f.x <= content.x && f.y <= content.y && f.x + f.w >= content.x + content.w && f.y + f.h >= content.y + content.h);
+      });
+      if (covering.length) {
+        const what = covering.map((n) => n.label?.replace(/\n/g, " / ") || n.id || n.role).join(", ");
+        throw new StepError(
+          `step ${i + 1} would start at ${Math.round(x)},${Math.round(y)} pt, on ${what}; a touch there would not draw`,
+        );
+      }
+    }
+  };
+
+  const waitUntil = async (target: PlaybookTarget, gone: boolean, timeout: number): Promise<void> => {
+    const deadline = deps.now() + timeout;
+    let unreadable: string | null = null;
+    while (!signal?.aborted) {
+      let found: boolean | null;
+      try {
+        found = findTarget(await fresh(), target).ok;
+        unreadable = null;
+      } catch (error) {
+        // An app still starting has no elements yet; the server reports that as an error.
+        found = null;
+        unreadable = error instanceof Error ? error.message : String(error);
+      }
+      if (found !== null && found !== gone) return;
+      if (deps.now() >= deadline) {
+        const why = unreadable ? ` (the screen could not be read: ${unreadable})` : "";
+        throw new StepError(`${describeTarget(target)} ${gone ? "still on screen" : "did not appear"} after ${timeout} ms${why}`);
+      }
+      await deps.sleep(UNTIL_POLL_MS);
+    }
+    throw new StepError("stopped");
+  };
+
+  const run = async (step: PlaybookStep, index: number) => {
+    switch (step.type) {
+      case "launch": {
+        await deps.launch(playbook.prepare!.app!.bundleId);
+        stale = true;
+        return;
+      }
+      case "button": {
+        await deps.link.button(step.name);
+        stale = true;
+        return;
+      }
+      case "wait": {
+        if ("ms" in step) {
+          if (!stale) { await deps.sleep(step.ms); return; }
+          // Read the screen during the pause, so the next step need not.
+          const started = deps.now();
+          await Promise.all([deps.sleep(step.ms), fresh()]);
+          const took = deps.now() - started;
+          if (took > step.ms + 50) deps.log(`  note: reading the screen took ${took} ms, longer than this ${step.ms} ms wait`);
+          return;
+        }
+        return waitUntil(step.until, !!step.gone, step.timeout);
+      }
+      case "tap": {
+        let point: [number, number];
+        if ("point" in step.target) point = step.target.point;
+        else {
+          const match = findTarget(await current(), step.target);
+          if (!match.ok) throw new StepError(match.reason);
+          point = match.center;
+        }
+        await deps.link.play(tapFrames(point, step.hold), signal);
+        stale = true;
+        return;
+      }
+      case "drag": {
+        // The first drag of a run checks the whole run, so it needs the screen as it is.
+        const needsScreen = step.target !== undefined || step.space !== "screen" || index > checkedThrough;
+        const snap = needsScreen ? await current() : snapshot;
+        if (snap && index > checkedThrough) checkStarts(snap, index);
+        const frame = snap ? frameOf(snap, step.target) : { x: 0, y: 0, w: 1, h: 1 };
+        const screen = snap?.screen ?? { width: 1, height: 1 };
+        const points = dragOnScreen(step.points, step.space, frame, screen, step.contentSize);
+        await deps.link.play(dragFrames(points), signal);
+        return;
+      }
+    }
+  };
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i]!;
+    const record: StepRecord = { index: i, type: step.type, ...(step.note ? { note: step.note } : {}), startedAt: deps.now(), endedAt: 0 };
+    records.push(record);
+    try {
+      if (signal?.aborted) throw new StepError("stopped");
+      await run(step, i);
+      record.endedAt = deps.now();
+      deps.log(`[${String(i + 1).padStart(String(steps.length).length)}/${steps.length}] ${summary(step)}${step.note ? `  (${step.note})` : ""}`);
+    } catch (error) {
+      deps.link.release();
+      record.endedAt = deps.now();
+      record.error = error instanceof Error ? error.message : String(error);
+      return { ok: false, steps: records, failedStep: i, reason: record.error };
+    }
+  }
+  return { ok: true, steps: records };
+}
+
+function summary(step: PlaybookStep): string {
+  switch (step.type) {
+    case "launch": return "launch";
+    case "button": return `button ${step.name}`;
+    case "tap": return `tap ${describeTarget(step.target)}`;
+    case "wait": return "ms" in step ? `wait ${step.ms} ms` : `wait until ${describeTarget(step.until)}${step.gone ? " is gone" : ""}`;
+    case "drag": {
+      const duration = step.points[step.points.length - 1]![2];
+      return `drag ${step.space}${step.target ? ` on ${describeTarget(step.target)}` : ""}, ${step.points.length} points, ${(duration / 1000).toFixed(2)} s`;
+    }
+  }
+}
