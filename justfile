@@ -235,6 +235,43 @@ _bundle app:
     if [[ -z "$id" ]]; then echo "No bundle id found for {{ app }}" >&2; exit 1; fi
     echo "$id"
 
+# A take of `just play` runs on a clone of a reference simulator, so it never
+# inherits what an earlier take left behind (a result saved to the photo
+# library, a moved slider). The reference is made once: this creates it if
+# needed, sets its language (a reboot applies it), installs the app and shuts
+# it down again, since only a shut-down simulator can be cloned. Run it again
+# to put a new build of the app on it. Anything else the takes should find
+# there (photos, a dismissed system prompt) is set up by hand while it runs.
+#
+# Make or update the reference simulator for takes. Usage: just reel-base <name> <app> [model] [language]
+reel-base name app model="iPhone 17 Pro" language="en":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    udid=$(xcrun simctl list devices -j | python3 -c 'import json,sys; n=sys.argv[1]; print(next((d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"]==n), ""))' "{{ name }}")
+    if [[ -z "$udid" ]]; then
+      udid=$(xcrun simctl create "{{ name }}" "{{ model }}")
+      echo "created {{ name }} ($udid)"
+    fi
+    xcrun simctl boot "$udid" 2>/dev/null || true
+    xcrun simctl bootstatus "$udid" -b >/dev/null
+    xcrun simctl spawn "$udid" defaults write -g AppleLanguages -array "{{ language }}"
+    xcrun simctl shutdown "$udid"
+    xcrun simctl boot "$udid"
+    xcrun simctl bootstatus "$udid" -b >/dev/null
+    "{{ just_executable() }}" --justfile "{{ justfile() }}" device="$udid" app "{{ app }}"
+    xcrun simctl shutdown "$udid"
+    echo "{{ name }} ($udid) is ready: language {{ language }}, app installed, shut down"
+
+# Clones the playbook's reference simulator (its `device`, or --base <name>),
+# prepares the clone as the playbook says, records the take into
+# <folder>/out/, and deletes the clone. --keep leaves it booted for a look.
+# The helper is started from dist/, so `just build` once first.
+#
+# Record a take of a playbook folder on a fresh clone of its reference. Usage: just play <folder> [--base <name>] [--keep]
+[positional-arguments]
+play folder *args:
+    @bun run "{{ justfile_directory() }}/packages/serve-sim/scripts/fork/play-take.ts" "$@"
+
 # Freezes the whole bar, not just the clock: a carrier name or a battery that
 # drops a percent mid-take dates the footage as surely as a wrong time does.
 # `discharging` at 100 rather than `charged`, which draws the charging bolt.
