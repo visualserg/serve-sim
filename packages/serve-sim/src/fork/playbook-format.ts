@@ -18,8 +18,10 @@ export type PlaybookButton = (typeof PLAYBOOK_BUTTONS)[number];
  * - `id`: the element's accessibility identifier (AXUniqueId).
  * - `label`: its label, or one line of it (Flutter joins merged labels with
  *   newlines, as in `compare\nCompare`).
- * - `role` and `nth`: the nth element with that role on screen, in tree order,
- *   for elements that carry no identifier (a slider, cells of a system grid).
+ * - `role` and `nth`: the nth element with that role on screen, counted in
+ *   reading order (top to bottom, then left to right; the tree's own order is
+ *   not the screen's), for elements that carry no identifier (a slider, cells
+ *   of a system grid).
  * - `point`: a point on screen, 0..1 from the top-left corner.
  */
 export type PlaybookTarget =

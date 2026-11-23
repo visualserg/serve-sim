@@ -38,10 +38,18 @@ describe("findTarget", () => {
     expect(match.ok && match.frame.x).toBe(33);
   });
 
-  test("by role and index, in tree order", () => {
+  test("by role and index", () => {
     const match = findTarget(picker, { role: "image", nth: 1 });
     expect(match.ok && match.frame.x).toBe(135);
     expect(findTarget(editor, { role: "slider" }).ok).toBe(true);
+  });
+
+  test("role and index count in reading order, whatever the tree's order", () => {
+    const shuffled: Snapshot = { ...picker, nodes: [picker.nodes[3]!, picker.nodes[0]!, picker.nodes[2]!, picker.nodes[1]!] };
+    const first = findTarget(shuffled, { role: "image", nth: 0 });
+    expect(first.ok && first.frame.x).toBe(0);
+    const third = findTarget(shuffled, { role: "image", nth: 2 });
+    expect(third.ok && third.frame.x).toBe(269);
   });
 
   test("a point needs no element", () => {

@@ -134,7 +134,11 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
       }
       case "wait": {
         if ("ms" in step) {
-          if (!stale) { await deps.sleep(step.ms); return; }
+          // A tap on an element right after the pause needs the screen as it is
+          // by then, not as an earlier wait first saw it mid-animation.
+          const next = steps[index + 1];
+          const tapNext = next?.type === "tap" && !("point" in next.target);
+          if (!stale && !tapNext) { await deps.sleep(step.ms); return; }
           // Read the screen during the pause, so the next step need not.
           const started = deps.now();
           await Promise.all([deps.sleep(step.ms), fresh()]);

@@ -57,7 +57,7 @@ export function findTarget(snapshot: Snapshot, target: PlaybookTarget): TargetMa
     matches = snapshot.nodes.filter((n) => labelMatches(n.label, target.label));
     if (matches.length === 0) return { ok: false, reason: `no element with ${describeTarget(target)} (${onScreen(snapshot.nodes, "label")})` };
   } else {
-    const all = snapshot.nodes.filter((n) => n.role === target.role);
+    const all = inReadingOrder(snapshot.nodes.filter((n) => n.role === target.role));
     const nth = target.nth ?? 0;
     if (nth >= all.length) {
       return { ok: false, reason: `no ${describeTarget(target)}: ${all.length} element${all.length === 1 ? "" : "s"} with role ${target.role} on screen` };
@@ -70,6 +70,21 @@ export function findTarget(snapshot: Snapshot, target: PlaybookTarget): TargetMa
   }
   const frame = matches[0]!.frame;
   return { ok: true, frame, center: [(frame.x + frame.w / 2) / width, (frame.y + frame.h / 2) / height] };
+}
+
+/** Rows closer than this (points) count as one row. */
+const ROW_TOLERANCE = 4;
+
+/**
+ * Top to bottom, then left to right. The accessibility tree's own order is
+ * not the screen's: the system photo picker listed a grid's third column
+ * first, so `nth` counts as a reader would.
+ */
+export function inReadingOrder<T extends { frame: Rect }>(nodes: T[]): T[] {
+  return [...nodes].sort((a, b) => {
+    const dy = a.frame.y - b.frame.y;
+    return Math.abs(dy) > ROW_TOLERANCE ? dy : a.frame.x - b.frame.x;
+  });
 }
 
 /** Elements whose frame holds this screen point (in points), the target itself excluded. */

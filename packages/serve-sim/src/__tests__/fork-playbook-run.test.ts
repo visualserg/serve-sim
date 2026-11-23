@@ -208,6 +208,32 @@ describe("runPlaybook", () => {
     expect(device.log).toContain("  note: reading the screen took 600 ms, longer than this 150 ms wait");
   });
 
+  test("a pause before a tap reads the screen again, so the tap sees where things settled", async () => {
+    const device = fakeDevice();
+    const moving = device.deps.snapshot;
+    let reads = 0;
+    // The picker slides in: the first read still has the cell low on screen.
+    device.deps.snapshot = async () => {
+      const snap = await moving();
+      if (device.at !== "picker") return snap;
+      reads++;
+      const dy = reads === 1 ? 300 : 0;
+      return { ...snap, nodes: snap.nodes.map((n) => ({ ...n, frame: { ...n.frame, y: n.frame.y + dy } })) };
+    };
+    const steps: PlaybookStep[] = [
+      { type: "launch" },
+      { type: "wait", until: { id: "pick-photo" }, timeout: 5000 },
+      { type: "tap", target: { id: "pick-photo" } },
+      { type: "wait", until: { role: "image", nth: 1 }, timeout: 5000 },
+      { type: "wait", ms: 700 },
+      { type: "tap", target: { role: "image", nth: 1 } },
+    ];
+    const result = await runPlaybook(playbook(steps), device.deps);
+    expect(result.ok).toBe(true);
+    expect(reads).toBe(2);
+    expect(device.plays[1]![0]!.y).toBeCloseTo(216.5 / 874, 9);
+  });
+
   test("input the device refuses fails the step and lifts the finger", async () => {
     const device = fakeDevice({ failPlayAt: 0 });
     const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
