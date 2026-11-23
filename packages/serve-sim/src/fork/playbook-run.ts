@@ -134,11 +134,13 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
       }
       case "wait": {
         if ("ms" in step) {
-          // A tap on an element right after the pause needs the screen as it is
-          // by then, not as an earlier wait first saw it mid-animation.
+          // A tap on an element, or the first drag of a run (whose starts are
+          // all checked against the screen), needs the screen as it is by the
+          // end of the pause, not as an earlier wait first saw it mid-animation.
           const next = steps[index + 1];
           const tapNext = next?.type === "tap" && !("point" in next.target);
-          if (!stale && !tapNext) { await deps.sleep(step.ms); return; }
+          const runNext = next?.type === "drag" && index + 1 > checkedThrough;
+          if (!stale && !tapNext && !runNext) { await deps.sleep(step.ms); return; }
           // Read the screen during the pause, so the next step need not.
           const started = deps.now();
           await Promise.all([deps.sleep(step.ms), fresh()]);

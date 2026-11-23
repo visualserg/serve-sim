@@ -234,6 +234,25 @@ describe("runPlaybook", () => {
     expect(device.plays[1]![0]!.y).toBeCloseTo(216.5 / 874, 9);
   });
 
+  test("strokes are checked against the screen after it settles, not mid-transition", async () => {
+    const device = fakeDevice();
+    const settled = device.deps.snapshot;
+    let editorReads = 0;
+    // The first read of the editor still holds the previous screen's title,
+    // lying where the stroke starts.
+    device.deps.snapshot = async () => {
+      const snap = await settled();
+      if (device.at !== "editor") return snap;
+      editorReads++;
+      return editorReads === 1 ? { ...snap, nodes: [...snap.nodes, node("text", 0, 400, 402, 60, { label: "pick a photo." })] } : snap;
+    };
+    const steps: PlaybookStep[] = [...journey.slice(0, 6), { type: "wait", ms: 800 }, stroke(400, 600), { type: "wait", ms: 150 }, stroke(420, 620)];
+    const result = await runPlaybook(playbook(steps), device.deps);
+    expect(result.ok).toBe(true);
+    // Read once by the wait until, once in the pause before the run; never between strokes.
+    expect(editorReads).toBe(2);
+  });
+
   test("input the device refuses fails the step and lifts the finger", async () => {
     const device = fakeDevice({ failPlayAt: 0 });
     const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
