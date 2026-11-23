@@ -69,6 +69,7 @@ import {
   uniqueRecordingFileName,
 } from "./recording";
 import { saveRecordingBody } from "./record-file";
+import { registerPlaybookCommand } from "./fork/playbook-cli"; // fork:
 import { recordingIndexPath } from "./recording-index";
 import { RECORD_INSPECT_VERBS, recordInspect, recordInspectArgv } from "./record-inspect";
 import { cliInputOrientation, configUrlForWsUrl, displayTouchToRaw } from "./touch-remap";
@@ -3012,6 +3013,8 @@ program
     console.error("serve-sim: the control process is only available from the node bin (dist/serve-sim.js).");
     process.exit(1);
   });
+
+registerPlaybookCommand(program, { serverFor: readState }); // fork: serve-sim play
 
 // Settle the device set before any command runs. Commander matches the root
 // --device-set after a subcommand's name too.
