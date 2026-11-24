@@ -11,7 +11,7 @@
 
 import type { Playbook, PlaybookStep, PlaybookTarget } from "./playbook-format";
 import { dragFrames, dragOnScreen, tapFrames, type Rect } from "./playbook-geometry";
-import type { HidLink } from "./playbook-sender";
+import type { HidLink, PlayReport } from "./playbook-sender";
 import { describeTarget, elementsAt, findTarget, type Snapshot } from "./playbook-targets";
 
 export interface RunnerDeps {
@@ -31,7 +31,12 @@ export interface StepRecord {
   startedAt: number;
   endedAt: number;
   error?: string;
+  /** Input went out this late at worst (only when it stalled): the movie may jump there. */
+  lateMs?: number;
 }
+
+/** Input this late is a stall worth a retake. */
+export const STALL_MS = 50;
 
 export type RunResult =
   | { ok: true; steps: StepRecord[] }
@@ -72,6 +77,21 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
     const scale = Math.min(frame.w / cw, frame.h / ch);
     const content: Rect = { x: frame.x + (frame.w - cw * scale) / 2, y: frame.y + (frame.h - ch * scale) / 2, w: cw * scale, h: ch * scale };
     return { x: x * snap.screen.width, y: y * snap.screen.height, frame, content };
+  };
+
+  /**
+   * Whether the run of drags starting here has anything to check against the
+   * screen: a drag on a target, or in content. A run of plain screen drags
+   * (a slider swept by coordinates) needs no read, and a read can take seconds.
+   */
+  const runNeedsScreen = (from: number): boolean => {
+    for (let i = from; i < steps.length; i++) {
+      const step = steps[i]!;
+      if (step.type === "wait" && "ms" in step) continue;
+      if (step.type !== "drag") return false;
+      if (step.target !== undefined || step.space !== "screen") return true;
+    }
+    return false;
   };
 
   /** A content drag must not start on another element lying over its content. */
@@ -120,6 +140,9 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
     throw new StepError("stopped");
   };
 
+  let late: PlayReport | null = null;
+  const noteLate = (report: PlayReport) => { late = report; };
+
   const run = async (step: PlaybookStep, index: number) => {
     switch (step.type) {
       case "launch": {
@@ -139,8 +162,8 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
           // end of the pause, not as an earlier wait first saw it mid-animation.
           const next = steps[index + 1];
           const tapNext = next?.type === "tap" && !("point" in next.target);
-          const runNext = next?.type === "drag" && index + 1 > checkedThrough;
-          if (!stale && !tapNext && !runNext) { await deps.sleep(step.ms); return; }
+          const runNext = next?.type === "drag" && index + 1 > checkedThrough && runNeedsScreen(index + 1);
+          if (!tapNext && !runNext) { await deps.sleep(step.ms); return; }
           // Read the screen during the pause, so the next step need not.
           const started = deps.now();
           await Promise.all([deps.sleep(step.ms), fresh()]);
@@ -158,19 +181,19 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
           if (!match.ok) throw new StepError(match.reason);
           point = match.center;
         }
-        await deps.link.play(tapFrames(point, step.hold), signal);
+        noteLate(await deps.link.play(tapFrames(point, step.hold), signal));
         stale = true;
         return;
       }
       case "drag": {
         // The first drag of a run checks the whole run, so it needs the screen as it is.
-        const needsScreen = step.target !== undefined || step.space !== "screen" || index > checkedThrough;
+        const needsScreen = step.target !== undefined || step.space !== "screen" || (index > checkedThrough && runNeedsScreen(index));
         const snap = needsScreen ? await current() : snapshot;
         if (snap && index > checkedThrough) checkStarts(snap, index);
         const frame = snap ? frameOf(snap, step.target) : { x: 0, y: 0, w: 1, h: 1 };
         const screen = snap?.screen ?? { width: 1, height: 1 };
         const points = dragOnScreen(step.points, step.space, frame, screen, step.contentSize);
-        await deps.link.play(dragFrames(points), signal);
+        noteLate(await deps.link.play(dragFrames(points), signal));
         return;
       }
     }
@@ -182,9 +205,15 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
     records.push(record);
     try {
       if (signal?.aborted) throw new StepError("stopped");
+      late = null;
       await run(step, i);
       record.endedAt = deps.now();
       deps.log(`[${String(i + 1).padStart(String(steps.length).length)}/${steps.length}] ${summary(step)}${step.note ? `  (${step.note})` : ""}`);
+      const report = late as PlayReport | null;
+      if (report && report.lateMs >= STALL_MS) {
+        record.lateMs = report.lateMs;
+        deps.log(`  note: the input stalled for ${report.lateMs} ms in this step (the host was busy); the movie may jump here`);
+      }
     } catch (error) {
       deps.link.release();
       record.endedAt = deps.now();

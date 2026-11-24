@@ -34,7 +34,7 @@ const screens: Record<string, Snapshot> = {
 };
 
 /** A fake device: taps move between screens; time only moves when slept. */
-function fakeDevice(opts: { snapshotMs?: number; failPlayAt?: number } = {}) {
+function fakeDevice(opts: { snapshotMs?: number; failPlayAt?: number; lateMs?: number } = {}) {
   let at = "blank";
   let clock = 1_000_000;
   const plays: TouchFrame[][] = [];
@@ -53,6 +53,7 @@ function fakeDevice(opts: { snapshotMs?: number; failPlayAt?: number } = {}) {
       if (opts.failPlayAt !== undefined && plays.length === opts.failPlayAt) throw new Error("the simulator did not take the input");
       plays.push(frames);
       if (frames.length === 2) nextScreen(frames);
+      return { lateMs: opts.lateMs ?? 3, skipped: 0 };
     },
     async button() { at = "home"; },
     release() { released++; },
@@ -251,6 +252,33 @@ describe("runPlaybook", () => {
     expect(result.ok).toBe(true);
     // Read once by the wait until, once in the pause before the run; never between strokes.
     expect(editorReads).toBe(2);
+  });
+
+  test("a stall in the input is recorded on its step and said in the log", async () => {
+    const device = fakeDevice({ lateMs: 351 });
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
+    expect(result.steps[1]).toMatchObject({ lateMs: 351 });
+    expect(device.log).toContain("  note: the input stalled for 351 ms in this step (the host was busy); the movie may jump here");
+  });
+
+  test("input a few ms late is not a stall", async () => {
+    const device = fakeDevice({ lateMs: 12 });
+    const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
+    expect(result.steps[1]!.lateMs).toBeUndefined();
+  });
+
+  test("a run of plain screen drags after a tap reads nothing", async () => {
+    const device = fakeDevice({ snapshotMs: 3000 });
+    const steps: PlaybookStep[] = [
+      ...journey.slice(0, 6),
+      { type: "tap", target: { label: "next" } },
+      { type: "wait", ms: 600 },
+      { type: "drag", space: "screen", points: [[0.45, 0.5, 0], [0.8, 0.5, 300], [0.2, 0.5, 700]] },
+    ];
+    const result = await runPlaybook(playbook(steps), device.deps);
+    expect(result.ok).toBe(true);
+    expect(device.snapshots).toBe(3); // the three waits for elements; none for the sweep
+    expect(device.log.some((l) => l.includes("reading the screen took"))).toBe(false);
   });
 
   test("input the device refuses fails the step and lifts the finger", async () => {

@@ -65,7 +65,7 @@ const waitFor = async (cond: () => boolean) => {
 describe("openHidLink", () => {
   test("frames go out in order, on time, with acks only on begin and end", async () => {
     const { server, link } = await setup();
-    await link.play(drag);
+    expect(await link.play(drag)).toEqual({ lateMs: expect.any(Number), skipped: 0 });
     const touches = server.received.filter((r) => r.tag === 0x03);
     expect(touches.map((r) => r.body.type)).toEqual(["begin", "move", "move", "end"]);
     expect(touches.map((r) => typeof r.body.ack)).toEqual(["number", "undefined", "undefined", "number"]);
@@ -105,6 +105,26 @@ describe("openHidLink", () => {
     await link.play(drag);
     await waitFor(() => server.received.length === 4);
     expect(server.received.every((r) => r.body.ack === undefined)).toBe(true);
+  });
+
+  test("after a stall, stale moves are left out instead of sent in a burst", async () => {
+    const { server, link } = await setup();
+    const frames: TouchFrame[] = [
+      { at: 0, type: "begin", x: 0, y: 0.5 },
+      ...Array.from({ length: 30 }, (_, i) => ({ at: (i + 1) * 1000 / 60, type: "move" as const, x: (i + 1) / 31, y: 0.5 })),
+      { at: 31 * 1000 / 60, type: "end", x: 1, y: 0.5 },
+    ];
+    // The host is busy for 150 ms early in the drag.
+    setTimeout(() => { const until = performance.now() + 150; while (performance.now() < until) { /* busy */ } }, 40);
+    const report = await link.play(frames);
+    expect(report.lateMs).toBeGreaterThan(90);
+    expect(report.skipped).toBeGreaterThan(5);
+    await waitFor(() => server.received.some((r) => r.body.type === "end"));
+    const moves = server.received.filter((r) => r.body.type === "move");
+    expect(moves.length).toBe(30 - report.skipped);
+    // Positions still only move forward: nothing out of order.
+    const xs = moves.map((r) => r.body.x as number);
+    expect(xs).toEqual([...xs].sort((a, b) => a - b));
   });
 
   test("a button press is acknowledged", async () => {

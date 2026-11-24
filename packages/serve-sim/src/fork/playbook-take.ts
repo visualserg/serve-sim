@@ -25,6 +25,16 @@ import type { TouchFrame } from "./playbook-geometry";
 import type { RunResult, StepRecord } from "./playbook-run";
 import { cursorMovieName, type PointerSample, type PointerTrack } from "./pointer-track-format";
 
+/**
+ * How long the app takes to show a touch: the drawn finger is placed this much
+ * later than the touch went out, so it sits on what the touch moved rather
+ * than ahead of it. Measured 2026-11-24 on a Flutter debug build (iOS 27
+ * simulator, recording at 60 fps): a before/after divider swept at up to
+ * ~1500 pt/s trailed the finger by about 30 ms; shifted by that, finger and
+ * divider were 8 pt apart on average instead of 21 (50 at the fast parts).
+ */
+export const DISPLAY_LATENCY_MS = 30;
+
 /** Still frames before the first step and after the last, so a take never starts or ends mid-motion. */
 export const LEAD_IN_MS = 500;
 export const LEAD_OUT_MS = 700;
@@ -90,6 +100,7 @@ export function stepLines(playbook: Playbook, records: StepRecord[], originWallM
     start: seconds(r.startedAt),
     end: seconds(r.endedAt),
     ...(r.error ? { error: r.error } : { ok: true }),
+    ...(r.lateMs !== undefined ? { stalledMs: r.lateMs } : {}),
     ...(playbook.steps[r.index]!.type === "drag" ? { points: (playbook.steps[r.index] as { points: unknown[] }).points.length } : {}),
   })).join("\n") + "\n";
 }
@@ -205,7 +216,7 @@ export async function recordTake(folder: string, playbook: Playbook, server: Pla
   writeFileSync(join(dir, "steps.jsonl"), stepLines(playbook, result.steps, originWallMs));
   const track: PointerTrack = {
     version: 1,
-    startedAt: new Date(startWallMs).toISOString(),
+    startedAt: new Date(startWallMs + DISPLAY_LATENCY_MS).toISOString(),
     video: null,
     pinch: "",
     events: touchEvents(sent, startWallMs),
@@ -225,6 +236,11 @@ export async function recordTake(folder: string, playbook: Playbook, server: Pla
   }
 
   const touches = (options.overlay ?? renderTouches)(dir, movie, log) ?? undefined;
+
+  const stalls = result.steps.filter((r) => r.lateMs !== undefined);
+  if (stalls.length) {
+    log(`note: the input stalled in ${stalls.map((r) => `step ${r.index + 1} (${r.lateMs} ms)`).join(", ")}; look at the movie there, and take it again if it jumps`);
+  }
 
   writeFileSync(join(dir, "play.log"), logLines.join("\n") + "\n");
   if (!result.ok) {

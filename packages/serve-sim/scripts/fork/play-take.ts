@@ -16,7 +16,7 @@
 // leaves the clone booted afterwards, for looking at what went wrong.
 
 import { spawnSync } from "child_process";
-import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { PLAYBOOK_FILE, type Playbook } from "../../src/fork/playbook-format";
@@ -136,7 +136,14 @@ try {
   run("node", [distCli, "--detach", "--no-preview", "--quiet", udid], { quiet: true });
   helperStarted = true;
 
-  const play = spawnSync("bun", [srcCli, "play", folder, "-d", udid], { stdio: "inherit" });
+  // The take's input runs on timers that a busy host (the simulator rendering
+  // and the recorder encoding at full rate) can delay by hundreds of ms when
+  // the process sits at a background QoS. taskpolicy asks for the most timely
+  // throughput and latency tiers.
+  const player = existsSync("/usr/sbin/taskpolicy")
+    ? ["/usr/sbin/taskpolicy", "-t", "0", "-l", "0", "bun"]
+    : ["bun"];
+  const play = spawnSync(player[0]!, [...player.slice(1), srcCli, "play", folder, "-d", udid], { stdio: "inherit" });
   exitCode = play.status ?? 1;
 } catch (error) {
   console.error(`play: ${error instanceof Error ? error.message : String(error)}`);

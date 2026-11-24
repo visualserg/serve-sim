@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import type { Playbook } from "../fork/playbook-format";
 import type { RunResult } from "../fork/playbook-run";
-import { recordTake, stepLines, takeName, touchEvents, uniqueTakeDir } from "../fork/playbook-take";
+import { DISPLAY_LATENCY_MS, recordTake, stepLines, takeName, touchEvents, uniqueTakeDir } from "../fork/playbook-take";
 
 const playbook: Playbook = {
   version: 1,
@@ -47,11 +47,11 @@ describe("stepLines", () => {
   test("spans in movie seconds, with the failure on its step", () => {
     const lines = stepLines(playbook, [
       { index: 0, type: "wait", note: "settle", startedAt: 10_500, endedAt: 10_510 },
-      { index: 1, type: "drag", startedAt: 10_510, endedAt: 10_545, error: "boom" },
+      { index: 1, type: "drag", startedAt: 10_510, endedAt: 10_545, error: "boom", lateMs: 120 },
     ], 10_000).trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toEqual([
       { step: 1, type: "wait", note: "settle", start: 0.5, end: 0.51, ok: true },
-      { step: 2, type: "drag", start: 0.51, end: 0.545, error: "boom", points: 2 },
+      { step: 2, type: "drag", start: 0.51, end: 0.545, error: "boom", stalledMs: 120, points: 2 },
     ]);
   });
 
@@ -157,6 +157,21 @@ describe("recordTake", () => {
     expect(JSON.parse(line!)).toMatchObject({ start: 1, end: 1.25 });
     const track = JSON.parse(readFileSync(join(result.dir, "pointer-track.json"), "utf8"));
     expect(track.movieStartedAt).toBe(new Date(origin).toISOString());
+  });
+
+  test("the drawn finger trails the touches by the app's display latency", async () => {
+    const rec = recorder();
+    const dir = folder();
+    const before = Date.now();
+    const result = await recordTake(dir, playbook, { device: "X", url: "", wsUrl: rec.wsUrl }, {
+      log: () => {},
+      play: async () => ok(),
+      overlay: () => null,
+    });
+    const track = JSON.parse(readFileSync(join(result.dir, "pointer-track.json"), "utf8"));
+    const startedAt = Date.parse(track.startedAt);
+    expect(startedAt).toBeGreaterThanOrEqual(before + DISPLAY_LATENCY_MS);
+    expect(startedAt).toBeLessThan(before + DISPLAY_LATENCY_MS + 200);
   });
 
   test("a failed run still stops the recording, and the folder says failed", async () => {

@@ -28,9 +28,16 @@ export interface HidLinkOptions {
   onSent?: (frame: TouchFrame, wallMs: number) => void;
 }
 
+export interface PlayReport {
+  /** How late the latest frame went out, ms: a stall the movie may show as a jump. */
+  lateMs: number;
+  /** Moves left out to catch up after a stall, rather than sent in a burst. */
+  skipped: number;
+}
+
 export interface HidLink {
   /** Send the frames at their times (ms from the call); resolves once the last is delivered. */
-  play(frames: TouchFrame[], signal?: AbortSignal): Promise<void>;
+  play(frames: TouchFrame[], signal?: AbortSignal): Promise<PlayReport>;
   button(name: string): Promise<void>;
   /** Lift the finger if a frame left it down. Safe to call any time. */
   release(): void;
@@ -101,8 +108,11 @@ export function openHidLink(options: HidLinkOptions): Promise<HidLink> {
       const start = performance.now();
       const reports: Array<Promise<void>> = [];
       let failure: Error | null = null;
+      let lateMs = 0;
+      let skipped = 0;
       try {
-        for (const frame of frames) {
+        for (let i = 0; i < frames.length; i++) {
+          const frame = frames[i]!;
           if (signal?.aborted) throw new Error("stopped");
           const wait = frame.at - (performance.now() - start);
           if (wait > SPIN_MS) await sleep(wait - SPIN_MS);
@@ -110,6 +120,15 @@ export function openHidLink(options: HidLinkOptions): Promise<HidLink> {
           if (signal?.aborted) throw new Error("stopped");
           // A begin the device refused fails the drag before more moves go out.
           if (failure) throw failure;
+          const elapsed = performance.now() - start;
+          // Counted before any skip: right after a stall the frame in hand is
+          // as late as the stall was long.
+          lateMs = Math.max(lateMs, elapsed - frame.at);
+          // Woken late (the host was busy): a move whose successor is already
+          // due is left out, so the finger catches up in one step instead of
+          // replaying the stall as a burst the app would show as a jump.
+          const next = frames[i + 1];
+          if (frame.type === "move" && next && elapsed >= next.at) { skipped++; continue; }
           const report = sendTouch(frame, frame.type !== "move");
           if (report) {
             reports.push(report);
@@ -117,6 +136,7 @@ export function openHidLink(options: HidLinkOptions): Promise<HidLink> {
           }
         }
         await Promise.all(reports);
+        return { lateMs: Math.round(lateMs), skipped };
       } catch (error) {
         link.release();
         throw error;
