@@ -191,6 +191,14 @@ describe("validatePlaybook", () => {
     expect(errorsOf(p)).toEqual(['steps[11].name: unknown button "crown" (home, lock, swipe_home)']);
   });
 
+  test("launch may start from the home screen, and from nowhere else", () => {
+    const p = playbook();
+    p.steps[0] = { type: "launch", from: "home" };
+    expect(errorsOf(p)).toEqual([]);
+    p.steps[0] = { type: "launch", from: "dock" };
+    expect(errorsOf(p)).toEqual(['steps[0].from: only "home" (or leave it out)']);
+  });
+
   test("launch needs the app to launch", () => {
     const p = playbook();
     delete p.prepare.app;

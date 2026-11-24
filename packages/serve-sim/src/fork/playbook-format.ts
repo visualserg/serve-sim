@@ -43,7 +43,12 @@ export type DragPoint = [number, number, number];
 export type DragSpace = "screen" | "element" | "content";
 
 export type PlaybookStep =
-  | { type: "launch"; note?: string }
+  /**
+   * Start the app. Plain: by `simctl launch`, the app simply appears. With
+   * `from: "home"`: as a person would, from the home screen, swiping pages
+   * until its icon shows and tapping it, so the take shows how it opened.
+   */
+  | { type: "launch"; from?: "home"; note?: string }
   | { type: "tap"; target: PlaybookTarget; hold?: number; note?: string }
   | {
     type: "drag";

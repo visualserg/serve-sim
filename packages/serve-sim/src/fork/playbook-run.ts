@@ -12,12 +12,14 @@
 import type { Playbook, PlaybookStep, PlaybookTarget } from "./playbook-format";
 import { dragFrames, dragOnScreen, tapFrames, type Rect } from "./playbook-geometry";
 import type { HidLink, PlayReport } from "./playbook-sender";
-import { describeTarget, elementsAt, findTarget, type Snapshot } from "./playbook-targets";
+import { describeTarget, elementsAt, findTarget, labelMatches, type Snapshot } from "./playbook-targets";
 
 export interface RunnerDeps {
   snapshot(): Promise<Snapshot>;
   link: HidLink;
   launch(bundleId: string): Promise<void>;
+  /** The name under the app's icon on the home screen. */
+  appName(bundleId: string): Promise<string>;
   log(line: string): void;
   sleep(ms: number): Promise<void>;
   /** Host clock, ms since epoch. */
@@ -44,6 +46,15 @@ export type RunResult =
 
 /** How often `wait until` looks again. */
 export const UNTIL_POLL_MS = 300;
+
+/** A launch from the home screen looks through this many pages for the icon. */
+export const HOME_PAGES = 6;
+/** How long a freshly booted home screen may take to be readable. */
+export const HOME_READY_MS = 30_000;
+/** A page swipe: right to left across the empty middle of the screen. */
+const PAGE_SWIPE: Array<[number, number, number]> = [[0.82, 0.62, 0], [0.62, 0.62, 90], [0.38, 0.62, 180], [0.2, 0.62, 260]];
+/** Pause after a swipe or the home button, for the page to settle. */
+const HOME_SETTLE_MS = 700;
 
 class StepError extends Error {}
 
@@ -143,10 +154,49 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
   let late: PlayReport | null = null;
   const noteLate = (report: PlayReport) => { late = report; };
 
+  /** The home screen as it is now, waiting out a home screen still starting. */
+  const homeScreen = async (): Promise<Snapshot> => {
+    const deadline = deps.now() + HOME_READY_MS;
+    for (;;) {
+      try {
+        return await fresh();
+      } catch (error) {
+        if (signal?.aborted) throw new StepError("stopped");
+        if (deps.now() >= deadline) {
+          throw new StepError(`the home screen could not be read (${error instanceof Error ? error.message : String(error)})`);
+        }
+        await deps.sleep(UNTIL_POLL_MS);
+      }
+    }
+  };
+
+  /** Home button, then swipe pages until the app's icon shows, and tap it. */
+  const launchFromHome = async (bundleId: string): Promise<void> => {
+    const name = await deps.appName(bundleId);
+    await deps.link.button("home");
+    await deps.sleep(HOME_SETTLE_MS);
+    for (let page = 1; page <= HOME_PAGES; page++) {
+      const snap = await homeScreen();
+      const icons = snap.nodes.filter((n) => n.role === "button" && labelMatches(n.label, name));
+      if (icons.length) {
+        const f = icons[0]!.frame;
+        noteLate(await deps.link.play(tapFrames([(f.x + f.w / 2) / snap.screen.width, (f.y + f.h / 2) / snap.screen.height]), signal));
+        return;
+      }
+      if (page < HOME_PAGES) {
+        noteLate(await deps.link.play(dragFrames(PAGE_SWIPE), signal));
+        await deps.sleep(HOME_SETTLE_MS);
+      }
+    }
+    throw new StepError(`no icon named "${name}" on the first ${HOME_PAGES} home screen pages`);
+  };
+
   const run = async (step: PlaybookStep, index: number) => {
     switch (step.type) {
       case "launch": {
-        await deps.launch(playbook.prepare!.app!.bundleId);
+        const bundleId = playbook.prepare!.app!.bundleId;
+        if (step.from === "home") await launchFromHome(bundleId);
+        else await deps.launch(bundleId);
         stale = true;
         return;
       }
@@ -226,7 +276,7 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
 
 function summary(step: PlaybookStep): string {
   switch (step.type) {
-    case "launch": return "launch";
+    case "launch": return step.from === "home" ? "launch from the home screen" : "launch";
     case "button": return `button ${step.name}`;
     case "tap": return `tap ${describeTarget(step.target)}`;
     case "wait": return "ms" in step ? `wait ${step.ms} ms` : `wait until ${describeTarget(step.until)}${step.gone ? " is gone" : ""}`;

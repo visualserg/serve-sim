@@ -143,7 +143,7 @@ The file says what to prepare and then what to do. The full reference is the com
 }
 ```
 
-Steps are `launch`, `tap`, `drag`, `wait` (for `ms`, or `until` an element appears, or with `gone` leaves) and `button`. A target is an accessibility `id`, a `label` (or one line of it), a `role` with `nth` counted in reading order, a `point` on screen, or nothing for the whole screen. A drag's points carry their own time in ms, so its speed is the author's; they are fractions of the screen, fractions of the target's frame, or pixels of `content` fitted into the target as `contain` does, which is how a stroke drawn on a photo is given without knowing the device.
+Steps are `launch` (plain, by `simctl launch`, or `"from": "home"`: the home button, page swipes until the app's icon shows, and a tap on it, so the take shows how the app was opened), `tap`, `drag`, `wait` (for `ms`, or `until` an element appears, or with `gone` leaves) and `button`. A target is an accessibility `id`, a `label` (or one line of it), a `role` with `nth` counted in reading order, a `point` on screen, or nothing for the whole screen. A drag's points carry their own time in ms, so its speed is the author's; they are fractions of the screen, fractions of the target's frame, or pixels of `content` fitted into the target as `contain` does, which is how a stroke drawn on a photo is given without knowing the device.
 
 ```sh
 serve-sim play my-reel --check        # check the file, touch nothing

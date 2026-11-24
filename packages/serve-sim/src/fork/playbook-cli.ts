@@ -88,6 +88,10 @@ async function play(folder: string, playbook: Playbook, server: PlaybookServer, 
     console.error(`serve-sim play: ${step ? `step ${failedStep + 1} (${step.type}${step.note ? `, ${step.note}` : ""}) failed: ` : ""}${reason}`);
   };
   try {
+    // A freshly booted simulator can't be read for a while (about 10 s on a
+    // new clone). Waited out before the recording starts, it stays out of
+    // the movie; the steps would wait anyway.
+    await screenReadable(runner);
     if (!record) {
       const result = await runPlaybook(playbook, runner, abort.signal);
       if (!result.ok) { failed(result.failedStep, result.reason); return 1; }
@@ -111,5 +115,24 @@ async function play(folder: string, playbook: Playbook, server: PlaybookServer, 
   } finally {
     process.off("SIGINT", onSigint);
     runner.link.close();
+  }
+}
+
+/** How long `play` waits for the screen to become readable before starting anyway. */
+const READABLE_WITHIN_MS = 30_000;
+
+async function screenReadable(runner: { snapshot(): Promise<unknown>; sleep(ms: number): Promise<void>; now(): number }): Promise<void> {
+  const deadline = runner.now() + READABLE_WITHIN_MS;
+  let said = false;
+  for (;;) {
+    try {
+      await runner.snapshot();
+      return;
+    } catch {
+      if (runner.now() >= deadline) return;
+      if (!said) console.log("waiting for the simulator's screen to be readable…");
+      said = true;
+      await runner.sleep(500);
+    }
   }
 }

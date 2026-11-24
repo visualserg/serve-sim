@@ -29,7 +29,7 @@ const fmt = (s: PixelSize) => `${s.width}×${s.height}`;
 
 const TARGET_KINDS = ["id", "label", "role", "point"] as const;
 const STEP_KEYS: Record<string, readonly string[]> = {
-  launch: ["type", "note"],
+  launch: ["type", "from", "note"],
   tap: ["type", "target", "hold", "note"],
   drag: ["type", "target", "space", "contentSize", "fit", "points", "note"],
   wait: ["type", "ms", "until", "gone", "timeout", "note"],
@@ -187,6 +187,7 @@ export function validatePlaybook(raw: unknown, files: PlaybookFiles): PlaybookVa
     switch (step.type) {
       case "launch":
         if (!bundleId) err(path, "launch needs prepare.app.bundleId");
+        if (has(step, "from") && step.from !== "home") err(`${path}.from`, 'only "home" (or leave it out)');
         break;
       case "tap":
         target(step.target, `${path}.target`);

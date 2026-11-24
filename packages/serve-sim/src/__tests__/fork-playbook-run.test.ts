@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Playbook, PlaybookStep } from "../fork/playbook-format";
 import type { TouchFrame } from "../fork/playbook-geometry";
 import type { HidLink } from "../fork/playbook-sender";
-import { runPlaybook, type RunnerDeps } from "../fork/playbook-run";
+import { HOME_PAGES, runPlaybook, type RunnerDeps } from "../fork/playbook-run";
 import type { Snapshot, SnapshotNode } from "../fork/playbook-targets";
 
 const screen = { width: 402, height: 874 };
@@ -67,6 +67,7 @@ function fakeDevice(opts: { snapshotMs?: number; failPlayAt?: number; lateMs?: n
     },
     link,
     async launch(bundleId) { launched.push(bundleId); at = "home"; },
+    async appName() { return "Example"; },
     log: (line) => log.push(line),
     async sleep(ms) { clock += ms; },
     now: () => clock,
@@ -294,5 +295,66 @@ describe("runPlaybook", () => {
     abort.abort();
     const result = await runPlaybook(playbook([{ type: "wait", ms: 10 }]), device.deps, abort.signal);
     expect(result).toMatchObject({ ok: false, failedStep: 0, reason: "stopped" });
+  });
+
+  describe("launch from the home screen", () => {
+    /** A home screen of pages; the app's icon sits on `iconPage`, 1-based. */
+    function springboard(iconPage: number, unreadable = 0) {
+      let page = 1;
+      let opened = false;
+      const plays: TouchFrame[][] = [];
+      const buttons: string[] = [];
+      const deps: RunnerDeps = {
+        async snapshot() {
+          if (unreadable-- > 0) throw new Error("Accessibility unavailable on this simulator.");
+          if (opened) return screens.home!;
+          const icons = [node("button", 121, 289, 68, 91, { label: "Photos", id: "Photos" })];
+          if (page === iconPage) icons.push(node("button", 28, 389, 68, 91, { label: "Example", id: "Example" }));
+          return { screen, nodes: icons };
+        },
+        link: {
+          async play(frames) {
+            plays.push(frames);
+            if (frames.length > 2) page++; // a swipe turns the page
+            else if (page === iconPage && frames[0]!.y * 874 > 389 && frames[0]!.x * 402 < 96) opened = true;
+            return { lateMs: 0 };
+          },
+          async button(name) { buttons.push(name); page = 1; },
+          release() {},
+          close() {},
+        },
+        async launch() { throw new Error("not by simctl"); },
+        async appName(id) { return id === "com.example.app" ? "Example" : ""; },
+        log: () => {},
+        async sleep() {},
+        now: (() => { let t = 0; return () => (t += 100); })(),
+      };
+      return { deps, plays, buttons, get opened() { return opened; } };
+    }
+
+    const steps: PlaybookStep[] = [{ type: "launch", from: "home" }, { type: "wait", until: { id: "pick-photo" }, timeout: 5000 }];
+
+    test("goes home, swipes to the icon's page and taps the icon", async () => {
+      const sb = springboard(2);
+      const result = await runPlaybook(playbook(steps), sb.deps);
+      expect(result.ok).toBe(true);
+      expect(sb.buttons).toEqual(["home"]);
+      expect(sb.plays).toHaveLength(2); // one swipe, one tap
+      expect(sb.plays[0]![0]!.x).toBeGreaterThan(sb.plays[0]!.at(-1)!.x); // right to left
+      expect(sb.plays[1]![0]).toMatchObject({ type: "begin", x: 62 / 402, y: 434.5 / 874 });
+      expect(sb.opened).toBe(true);
+    });
+
+    test("waits out a home screen that cannot be read yet", async () => {
+      const sb = springboard(1, 3);
+      expect((await runPlaybook(playbook(steps), sb.deps)).ok).toBe(true);
+    });
+
+    test("an icon on no page fails the step by name", async () => {
+      const sb = springboard(99);
+      const result = await runPlaybook(playbook(steps), sb.deps);
+      expect(result).toMatchObject({ ok: false, failedStep: 0, reason: `no icon named "Example" on the first ${HOME_PAGES} home screen pages` });
+      expect(sb.plays).toHaveLength(HOME_PAGES - 1);
+    });
   });
 });

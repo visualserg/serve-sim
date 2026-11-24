@@ -50,6 +50,20 @@ export async function connectDevice(server: PlaybookServer, options: DeviceOptio
         throw new Error(`could not launch ${bundleId}: ${stderr || (error instanceof Error ? error.message : String(error))}`);
       }
     },
+    async appName(bundleId: string) {
+      // The home screen shows CFBundleDisplayName, or CFBundleName without one.
+      const plist = async (key: string) => {
+        try {
+          const app = (await execFileAsync("xcrun", simctlArguments(["get_app_container", server.device, bundleId, "app"]))).stdout.trim();
+          return (await execFileAsync("plutil", ["-extract", key, "raw", "-o", "-", `${app}/Info.plist`])).stdout.trim();
+        } catch {
+          return "";
+        }
+      };
+      const name = (await plist("CFBundleDisplayName")) || (await plist("CFBundleName"));
+      if (!name) throw new Error(`${bundleId} is not installed, or its Info.plist names it nothing`);
+      return name;
+    },
     log: options.log,
     sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
