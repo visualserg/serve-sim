@@ -55,6 +55,8 @@ export function uniqueTakeDir(parent: string, name: string, exists: (path: strin
 
 interface IndexHeader {
   rotation?: number;
+  width?: number;
+  height?: number;
   clock?: { originWall?: string };
 }
 
@@ -74,37 +76,88 @@ export interface SentTouch {
   wallMs: number;
 }
 
-/** A touch shorter than this stays drawn this long from its start: a 40 ms tap is otherwise two frames. */
-export const TOUCH_MIN_SHOW_MS = 250;
-/** The finger stays drawn this long after it lifts, as a fingertip leaves the glass. */
-export const TOUCH_LINGER_MS = 80;
+/** The pointer travels between touches in at least this long (ms), plus HOVER_MS_PER_WIDTH per screen width. */
+export const HOVER_MIN_MS = 220;
+export const HOVER_MS_PER_WIDTH = 450;
+export const HOVER_MAX_MS = 700;
+/** A press shorter than this is drawn pressed this long, so a 40 ms tap shows as a click. */
+export const PRESS_MIN_MS = 120;
+/** Where the pointer waits before the first touch. */
+const POINTER_HOME: [number, number] = [0.5, 0.55];
 
-/**
- * The touches as a pointer track. A finger is drawn only around a touch:
- * every touch frame is a move over the screen, and a while after the lift
- * (long enough that a tap can be seen, see TOUCH_MIN_SHOW_MS) it moves off,
- * unless the next touch has begun by then. No press state is recorded: the
- * finger marker is drawn the same throughout.
- */
-export function touchEvents(sent: SentTouch[], startWallMs: number): PointerSample[] {
-  const events: PointerSample[] = [{ t: 0, e: "move", x: 0.5, y: 0.5, over: false, alt: false }];
-  let touchStart = 0;
-  let off: PointerSample | null = null;
+const easeInOut = (u: number) => (u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2);
+
+interface Touch {
+  begin: number;
+  end: number;
+  frames: Array<{ t: number; x: number; y: number }>;
+}
+
+/** The sent frames grouped into touches, times on the track's clock. */
+function touchesOf(sent: SentTouch[], startWallMs: number): Touch[] {
+  const touches: Touch[] = [];
+  let current: Touch | null = null;
   for (const { frame, wallMs } of sent) {
     const t = Math.max(0, wallMs - startWallMs);
-    if (frame.type === "begin") {
-      // The previous finger leaves when this one lands, if it was still shown.
-      if (off) events.push({ ...off, t: Math.min(off.t, t) });
-      off = null;
-      touchStart = t;
+    if (frame.type === "begin" || !current) {
+      current = { begin: t, end: t, frames: [] };
+      touches.push(current);
     }
-    events.push({ t, e: "move", x: frame.x, y: frame.y, over: true, alt: false });
-    if (frame.type === "end") {
-      off = { t: Math.max(t + TOUCH_LINGER_MS, touchStart + TOUCH_MIN_SHOW_MS), e: "move", x: frame.x, y: frame.y, over: false, alt: false };
-    }
+    current.frames.push({ t, x: frame.x, y: frame.y });
+    current.end = t;
+    if (frame.type === "end") current = null;
   }
-  if (off) events.push(off);
-  return events;
+  return touches;
+}
+
+/**
+ * The pointer for the overlay, on screen the whole take, as a mouse is on
+ * the preview page: it waits, travels to where the next touch lands (easing
+ * in and out along a slight arc, arriving as the touch begins), is drawn
+ * pressed while the touch is down, and stays where it lifted. Only the
+ * touches are real input; the travel between them is drawn, not sent.
+ * `aspect` is the screen's height over its width, so distances are true.
+ */
+export function pointerEvents(sent: SentTouch[], startWallMs: number, aspect = 874 / 402): PointerSample[] {
+  const events: PointerSample[] = [];
+  const at = (t: number, x: number, y: number, e: "move" | "down" | "up" = "move"): void => {
+    events.push(e === "move" ? { t, e, x, y, over: true, alt: false } : { t, e, x, y, over: true, alt: false, b: 0 });
+  };
+  let [x, y] = POINTER_HOME;
+  let free = 0;
+  at(0, x, y);
+  const tick = 1000 / 60;
+  for (const touch of touchesOf(sent, startWallMs)) {
+    const first = touch.frames[0]!;
+    const dx = first.x - x;
+    const dy = first.y - y;
+    const distance = Math.hypot(dx, dy * aspect);
+    const room = touch.begin - free;
+    const travel = Math.min(room, Math.min(HOVER_MAX_MS, HOVER_MIN_MS + HOVER_MS_PER_WIDTH * distance));
+    if (distance > 0 && travel > 0) {
+      // A slight arc, bowed to one side of the straight line.
+      const bow = 0.08 * distance;
+      const nx = -dy * aspect / (distance || 1);
+      const ny = dx / aspect / (distance || 1);
+      const start = touch.begin - travel;
+      at(start, x, y);
+      const steps = Math.max(1, Math.round(travel / tick));
+      for (let k = 1; k < steps; k++) {
+        const u = k / steps;
+        const e = easeInOut(u);
+        const arc = Math.sin(Math.PI * u) * bow;
+        at(start + u * travel, x + dx * e + nx * arc, y + dy * e + ny * arc);
+      }
+    }
+    at(touch.begin, first.x, first.y, "down");
+    for (const f of touch.frames.slice(1)) at(f.t, f.x, f.y);
+    const last = touch.frames[touch.frames.length - 1]!;
+    const up = Math.max(touch.end, touch.begin + PRESS_MIN_MS);
+    at(up, last.x, last.y, "up");
+    [x, y] = [last.x, last.y];
+    free = up;
+  }
+  return events.sort((a, b) => a.t - b.t);
 }
 
 /** Steps as JSON lines, with their spans in movie seconds. */
@@ -236,7 +289,7 @@ export async function recordTake(folder: string, playbook: Playbook, server: Pla
     startedAt: new Date(startWallMs + DISPLAY_LATENCY_MS).toISOString(),
     video: null,
     pinch: "",
-    events: touchEvents(sent, startWallMs),
+    events: pointerEvents(sent, startWallMs, header?.width && header?.height ? header.height / header.width : undefined),
     device: server.device,
     movie,
     source: "native",

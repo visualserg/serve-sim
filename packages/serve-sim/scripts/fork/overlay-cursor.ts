@@ -57,11 +57,12 @@ const MARKER = {
   /** Pointer while a button is held, outside a pinch: the same marker, dimmed
    * and a touch more solid so a press is legible without changing hue. */
   press: { fill: [188, 188, 188] as Rgb, rim: [115, 115, 115] as Rgb, alpha: 150 },
-  /** A scripted take's finger (track.marker "finger"): drawn only while a
-   * touch is down, so it has to be found at a glance on any background, a
-   * white photo picker as much as a dark photo. White fill, mostly opaque,
-   * inside a dark rim. */
+  /** A scripted take's pointer (track.marker "finger"): it has to be found at
+   * a glance on any background, a white photo picker as much as a dark
+   * photo. White fill, mostly opaque, inside a dark rim. */
   finger: { fill: [255, 255, 255] as Rgb, rim: [34, 34, 34] as Rgb, alpha: 165, rimAlpha: 215, rimWidth: 5 },
+  /** The same pressed: darker inside the same rim, as the cursor darkens. */
+  fingerPress: { fill: [150, 150, 150] as Rgb, rim: [34, 34, 34] as Rgb, alpha: 200, rimAlpha: 225, rimWidth: 5 },
 };
 /** Shared geometry, so the markers cannot drift apart in size. */
 const MARKER_RADIUS = 54;
@@ -292,7 +293,7 @@ const atY = (expr: string) => `(${expr})-overlay_h/2`;
 const sprites = mkdtempSync(join(tmpdir(), "serve-sim-cursor-"));
 const spriteFiles = [
   ["cursor.png", sprite(track.marker === "finger" ? MARKER.finger : MARKER.cursor)],
-  ["press.png", sprite(MARKER.press)],
+  ["press.png", sprite(track.marker === "finger" ? MARKER.fingerPress : MARKER.press)],
 ].map(([name, spec]) => {
   const path = join(sprites, name!);
   const made = Bun.spawnSync([

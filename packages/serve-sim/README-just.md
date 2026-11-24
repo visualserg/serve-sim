@@ -158,14 +158,14 @@ Each take is a folder laid out like a toolbar capture:
 ```
 out/take-2026-11-24-00-37-43/
   take-2026-11-24-00-37-43.mp4               the recording
-  take-2026-11-24-00-37-43-with-cursor.mp4   the one to watch: a finger drawn on every touch
+  take-2026-11-24-00-37-43-with-cursor.mp4   the one to watch: the pointer drawn throughout
   take-2026-11-24-00-37-43.index.jsonl       the recording index
   steps.jsonl     every step's span in movie seconds, for the edit
   pointer-track.json
   play.log
 ```
 
-A take that fails is kept too, in a folder ending in `-failed`, the finger lifted and the command exiting 1 with the step and the reason.
+The pointer on that movie is on screen the whole take, as the mouse is on the preview page: between touches it travels to the next one (easing along a slight arc, arriving as the touch begins), and it darkens while a touch is down. Only the touches are input; the travel is drawn. A take that fails is kept too, in a folder ending in `-failed`, the finger lifted and the command exiting 1 with the step and the reason.
 
 ### A fresh simulator for every take
 

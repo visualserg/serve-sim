@@ -53,8 +53,8 @@ export interface PointerTrack extends PointerTrackUpload {
   rotation?: number;
   /**
    * How the overlay draws the pointer. Absent: the page's cursor, a light
-   * marker made to sit quietly over a mouse's path. "finger": a touch
-   * indicator for scripted takes, which must read on any background.
+   * marker made to sit quietly over a mouse's path. "finger": a scripted
+   * take's pointer, which must read on any background.
    */
   marker?: "finger";
 }

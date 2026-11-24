@@ -4,7 +4,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 import type { Playbook } from "../fork/playbook-format";
 import type { RunResult } from "../fork/playbook-run";
-import { DISPLAY_LATENCY_MS, recordTake, stepLines, takeName, TOUCH_LINGER_MS, TOUCH_MIN_SHOW_MS, touchEvents, uniqueTakeDir } from "../fork/playbook-take";
+import { DISPLAY_LATENCY_MS, HOVER_MAX_MS, HOVER_MIN_MS, HOVER_MS_PER_WIDTH, pointerEvents, PRESS_MIN_MS, recordTake, stepLines, takeName, uniqueTakeDir, type SentTouch } from "../fork/playbook-take";
+import type { PointerSample } from "../fork/pointer-track-format";
 
 const playbook: Playbook = {
   version: 1,
@@ -26,42 +27,61 @@ describe("take names", () => {
   });
 });
 
-describe("touchEvents", () => {
-  test("the finger is drawn through a touch and a moment after it lifts", () => {
-    const events = touchEvents([
-      { frame: { at: 0, type: "begin", x: 0.1, y: 0.2 }, wallMs: 1_000 },
-      { frame: { at: 200, type: "move", x: 0.15, y: 0.2 }, wallMs: 1_200 },
-      { frame: { at: 400, type: "end", x: 0.2, y: 0.2 }, wallMs: 1_400 },
-    ], 900);
-    expect(events).toEqual([
-      { t: 0, e: "move", x: 0.5, y: 0.5, over: false, alt: false },
-      { t: 100, e: "move", x: 0.1, y: 0.2, over: true, alt: false },
-      { t: 300, e: "move", x: 0.15, y: 0.2, over: true, alt: false },
-      { t: 500, e: "move", x: 0.2, y: 0.2, over: true, alt: false },
-      { t: 500 + TOUCH_LINGER_MS, e: "move", x: 0.2, y: 0.2, over: false, alt: false },
-    ]);
+describe("pointerEvents", () => {
+  const tap = (wallMs: number, x: number, y: number): SentTouch[] => [
+    { frame: { at: 0, type: "begin", x, y }, wallMs },
+    { frame: { at: 40, type: "end", x, y }, wallMs: wallMs + 40 },
+  ];
+  type Sample = Extract<PointerSample, { x: number }>;
+  const samples = (events: PointerSample[]) => events as Sample[];
+
+  test("the pointer is on screen the whole take, from the first frame", () => {
+    const events = samples(pointerEvents(tap(5_000, 0.5, 0.9), 0));
+    expect(events[0]).toEqual({ t: 0, e: "move", x: 0.5, y: 0.55, over: true, alt: false });
+    expect(events.every((e) => e.over)).toBe(true);
   });
 
-  test("a tap stays drawn long enough to be seen", () => {
-    const events = touchEvents([
-      { frame: { at: 0, type: "begin", x: 0.5, y: 0.9 }, wallMs: 1_000 },
-      { frame: { at: 40, type: "end", x: 0.5, y: 0.9 }, wallMs: 1_040 },
-    ], 1_000);
-    expect(events.at(-1)).toEqual({ t: TOUCH_MIN_SHOW_MS, e: "move", x: 0.5, y: 0.9, over: false, alt: false });
+  test("it travels to the touch and lands as the touch begins, eased at both ends", () => {
+    const events = samples(pointerEvents(tap(5_000, 0.5, 0.9), 0));
+    const down = events.find((e) => e.e === "down")!;
+    expect(down).toMatchObject({ t: 5_000, x: 0.5, y: 0.9 });
+    const travel = events.filter((e) => e.e === "move" && e.t > 0 && e.t < 5_000);
+    const distance = Math.hypot(0, 0.35 * 874 / 402);
+    const expected = Math.min(HOVER_MAX_MS, HOVER_MIN_MS + HOVER_MS_PER_WIDTH * distance);
+    expect(5_000 - travel[0]!.t).toBeCloseTo(expected, 5);
+    // It waits at home until then.
+    expect(travel[0]).toMatchObject({ x: 0.5, y: 0.55 });
+    const steps = travel.map((e, i) => (i ? Math.abs(e.y - travel[i - 1]!.y) : 0)).slice(1);
+    const middle = steps[Math.floor(steps.length / 2)]!;
+    expect(middle).toBeGreaterThan(2 * steps[0]!);
+    expect(middle).toBeGreaterThan(2 * steps[steps.length - 1]!);
   });
 
-  test("the next touch takes over a finger still lingering, and times never fall", () => {
-    const events = touchEvents([
-      { frame: { at: 0, type: "begin", x: 0.1, y: 0.1 }, wallMs: 1_000 },
-      { frame: { at: 40, type: "end", x: 0.1, y: 0.1 }, wallMs: 1_040 },
-      { frame: { at: 0, type: "begin", x: 0.8, y: 0.8 }, wallMs: 1_100 },
-      { frame: { at: 40, type: "end", x: 0.8, y: 0.8 }, wallMs: 1_140 },
-    ], 1_000);
+  test("it is drawn pressed through a touch, a tap long enough to see", () => {
+    const events = samples(pointerEvents(tap(5_000, 0.5, 0.9), 0));
+    const up = events.find((e) => e.e === "up")!;
+    expect(up).toMatchObject({ t: 5_000 + PRESS_MIN_MS, x: 0.5, y: 0.9 });
+  });
+
+  test("a drag is followed point by point while pressed, and the pointer stays where it lifted", () => {
+    const sent: SentTouch[] = [
+      { frame: { at: 0, type: "begin", x: 0.2, y: 0.5 }, wallMs: 1_000 },
+      { frame: { at: 200, type: "move", x: 0.4, y: 0.5 }, wallMs: 1_200 },
+      { frame: { at: 400, type: "end", x: 0.6, y: 0.5 }, wallMs: 1_400 },
+    ];
+    const events = samples(pointerEvents(sent, 0));
+    const fromDown = events.slice(events.findIndex((e) => e.e === "down"));
+    expect(fromDown.map((e) => [e.e, e.t, e.x])).toEqual([["down", 1_000, 0.2], ["move", 1_200, 0.4], ["move", 1_400, 0.6], ["up", 1_400, 0.6]]);
+  });
+
+  test("between quick touches it travels in the time there is, and times never fall", () => {
+    const sent = [...tap(1_000, 0.2, 0.2), ...tap(1_250, 0.8, 0.8)];
+    const events = samples(pointerEvents(sent, 0));
     const ts = events.map((e) => e.t);
     expect(ts).toEqual([...ts].sort((a, b) => a - b));
-    // The first finger leaves at 100, when the second lands, not at 250.
-    const leaves = events.find((e) => e.e === "move" && !e.over && e.x === 0.1);
-    expect(leaves?.t).toBe(100);
+    const travel = events.filter((e) => e.e === "move" && e.t > 1_000 + PRESS_MIN_MS && e.t < 1_250);
+    expect(travel.length).toBeGreaterThan(3);
+    expect(travel[0]!.t).toBeGreaterThanOrEqual(1_000 + PRESS_MIN_MS);
   });
 });
 
@@ -162,8 +182,7 @@ describe("recordTake", () => {
     const track = JSON.parse(readFileSync(join(result.dir, "pointer-track.json"), "utf8"));
     expect(track).toMatchObject({ version: 1, device: "X", movie: "take-2026-11-24-01-02-03.mp4", source: "native", rotation: 0, marker: "finger" });
     expect(typeof track.movieStartedAt).toBe("string");
-    expect(track.events.filter((e: { over: boolean }) => e.over)).toHaveLength(2);
-    expect(track.events.at(-1)).toMatchObject({ over: false });
+    expect(track.events.map((e: { e: string }) => e.e).filter((e: string) => e !== "move")).toEqual(["down", "up"]);
     expect(readFileSync(join(result.dir, "play.log"), "utf8")).toBe("[1/2] wait 10 ms\n");
   });
 
