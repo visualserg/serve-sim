@@ -22,7 +22,7 @@ The browser downloads nothing for such a take, so there is no second copy loose 
 
 The cursor pass starts on its own once the folder is written. It needs `bun` and `ffmpeg` on the host and runs only when the server was started from this repo, where the script sits next to it. The folder is on the host even when the page is open on another machine. Recordings started elsewhere (`serve-sim record`, another tab) get no folder and download as upstream's do: the page that started a recording is the only one that saw its pointer. A take whose folder cannot be written falls back to the plain download too.
 
-A playbook is a take written down: a folder with `playbook.json` and the files it names, which `serve-sim play` plays on the simulator while recording it, touches drawn on as iOS's touch indicator. `just play` runs each take on a fresh clone of a reference simulator, so no take inherits what an earlier one left behind. How to write and run one is in [README-just.md](./README-just.md#scripted-takes).
+A playbook is a take written down: a folder with `playbook.json` and the files it names, which `serve-sim play` plays on the simulator while recording it, with a finger marker (white inside a dark rim, so it reads on any background) drawn on every touch. `just play` runs each take on a fresh clone of a reference simulator, so no take inherits what an earlier one left behind. How to write and run one is in [README-just.md](./README-just.md#scripted-takes).
 
 ## Where the code lives
 

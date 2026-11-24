@@ -158,7 +158,7 @@ Each take is a folder laid out like a toolbar capture:
 ```
 out/take-2026-11-24-00-37-43/
   take-2026-11-24-00-37-43.mp4               the recording
-  take-2026-11-24-00-37-43-with-cursor.mp4   with a circle on every touch
+  take-2026-11-24-00-37-43-with-cursor.mp4   the one to watch: a finger drawn on every touch
   take-2026-11-24-00-37-43.index.jsonl       the recording index
   steps.jsonl     every step's span in movie seconds, for the edit
   pointer-track.json
