@@ -53,7 +53,7 @@ function fakeDevice(opts: { snapshotMs?: number; failPlayAt?: number; lateMs?: n
       if (opts.failPlayAt !== undefined && plays.length === opts.failPlayAt) throw new Error("the simulator did not take the input");
       plays.push(frames);
       if (frames.length === 2) nextScreen(frames);
-      return { lateMs: opts.lateMs ?? 3, skipped: 0 };
+      return { lateMs: opts.lateMs ?? 3 };
     },
     async button() { at = "home"; },
     release() { released++; },
@@ -258,7 +258,7 @@ describe("runPlaybook", () => {
     const device = fakeDevice({ lateMs: 351 });
     const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
     expect(result.steps[1]).toMatchObject({ lateMs: 351 });
-    expect(device.log).toContain("  note: the input stalled for 351 ms in this step (the host was busy); the movie may jump here");
+    expect(device.log).toContain("  note: the input stalled for 351 ms in this step (the host was busy); the gesture paused there");
   });
 
   test("input a few ms late is not a stall", async () => {

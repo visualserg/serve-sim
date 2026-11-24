@@ -212,7 +212,7 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
       const report = late as PlayReport | null;
       if (report && report.lateMs >= STALL_MS) {
         record.lateMs = report.lateMs;
-        deps.log(`  note: the input stalled for ${report.lateMs} ms in this step (the host was busy); the movie may jump here`);
+        deps.log(`  note: the input stalled for ${report.lateMs} ms in this step (the host was busy); the gesture paused there`);
       }
     } catch (error) {
       deps.link.release();

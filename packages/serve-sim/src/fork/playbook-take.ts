@@ -239,7 +239,7 @@ export async function recordTake(folder: string, playbook: Playbook, server: Pla
 
   const stalls = result.steps.filter((r) => r.lateMs !== undefined);
   if (stalls.length) {
-    log(`note: the input stalled in ${stalls.map((r) => `step ${r.index + 1} (${r.lateMs} ms)`).join(", ")}; look at the movie there, and take it again if it jumps`);
+    log(`note: the input stalled in ${stalls.map((r) => `step ${r.index + 1} (${r.lateMs} ms)`).join(", ")}; the gesture paused there, look at the movie and take it again if the pause shows`);
   }
 
   writeFileSync(join(dir, "play.log"), logLines.join("\n") + "\n");

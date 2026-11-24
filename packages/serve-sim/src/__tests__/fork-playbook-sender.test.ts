@@ -65,7 +65,7 @@ const waitFor = async (cond: () => boolean) => {
 describe("openHidLink", () => {
   test("frames go out in order, on time, with acks only on begin and end", async () => {
     const { server, link } = await setup();
-    expect(await link.play(drag)).toEqual({ lateMs: expect.any(Number), skipped: 0 });
+    expect(await link.play(drag)).toEqual({ lateMs: expect.any(Number) });
     const touches = server.received.filter((r) => r.tag === 0x03);
     expect(touches.map((r) => r.body.type)).toEqual(["begin", "move", "move", "end"]);
     expect(touches.map((r) => typeof r.body.ack)).toEqual(["number", "undefined", "undefined", "number"]);
@@ -107,7 +107,7 @@ describe("openHidLink", () => {
     expect(server.received.every((r) => r.body.ack === undefined)).toBe(true);
   });
 
-  test("after a stall, stale moves are left out instead of sent in a burst", async () => {
+  test("after a stall the gesture pauses and goes on along the same path, with no burst", async () => {
     const { server, link } = await setup();
     const frames: TouchFrame[] = [
       { at: 0, type: "begin", x: 0, y: 0.5 },
@@ -118,13 +118,14 @@ describe("openHidLink", () => {
     setTimeout(() => { const until = performance.now() + 150; while (performance.now() < until) { /* busy */ } }, 40);
     const report = await link.play(frames);
     expect(report.lateMs).toBeGreaterThan(90);
-    expect(report.skipped).toBeGreaterThan(5);
     await waitFor(() => server.received.some((r) => r.body.type === "end"));
-    const moves = server.received.filter((r) => r.body.type === "move");
-    expect(moves.length).toBe(30 - report.skipped);
-    // Positions still only move forward: nothing out of order.
-    const xs = moves.map((r) => r.body.x as number);
-    expect(xs).toEqual([...xs].sort((a, b) => a - b));
+    const touches = server.received.filter((r) => r.tag === 0x03);
+    // Every point of the path went out, in order.
+    expect(touches.map((r) => r.body.x)).toEqual(frames.map((f) => f.x));
+    // After the stall they keep their spacing: no two moves back to back.
+    const after = touches.slice(5).map((r) => r.at);
+    const gaps = after.slice(1).map((t, i) => t - after[i]!);
+    expect(Math.min(...gaps.slice(0, -1))).toBeGreaterThan(8);
   });
 
   test("a button press is acknowledged", async () => {

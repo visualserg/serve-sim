@@ -29,11 +29,12 @@ export interface HidLinkOptions {
 }
 
 export interface PlayReport {
-  /** How late the latest frame went out, ms: a stall the movie may show as a jump. */
+  /** The longest stall, ms: the gesture paused that long where the host kept it waiting. */
   lateMs: number;
-  /** Moves left out to catch up after a stall, rather than sent in a burst. */
-  skipped: number;
 }
+
+/** Later than this, a frame counts as stalled and the rest of the gesture waits for it. */
+const STALL_SHIFT_MS = 1000 / 60;
 
 export interface HidLink {
   /** Send the frames at their times (ms from the call); resolves once the last is delivered. */
@@ -105,11 +106,10 @@ export function openHidLink(options: HidLinkOptions): Promise<HidLink> {
 
   const link: HidLink = {
     async play(frames, signal) {
-      const start = performance.now();
+      let start = performance.now();
       const reports: Array<Promise<void>> = [];
       let failure: Error | null = null;
       let lateMs = 0;
-      let skipped = 0;
       try {
         for (let i = 0; i < frames.length; i++) {
           const frame = frames[i]!;
@@ -120,15 +120,16 @@ export function openHidLink(options: HidLinkOptions): Promise<HidLink> {
           if (signal?.aborted) throw new Error("stopped");
           // A begin the device refused fails the drag before more moves go out.
           if (failure) throw failure;
-          const elapsed = performance.now() - start;
-          // Counted before any skip: right after a stall the frame in hand is
-          // as late as the stall was long.
-          lateMs = Math.max(lateMs, elapsed - frame.at);
-          // Woken late (the host was busy): a move whose successor is already
-          // due is left out, so the finger catches up in one step instead of
-          // replaying the stall as a burst the app would show as a jump.
-          const next = frames[i + 1];
-          if (frame.type === "move" && next && elapsed >= next.at) { skipped++; continue; }
+          // Woken late (the host was busy): the rest of the gesture waits as
+          // long as the stall did, so the finger pauses where it was and then
+          // goes on along the same path. Catching up instead would send the
+          // owed frames in a burst, or skip them and cut a stroke's corner,
+          // and the app would show either as a jump.
+          const late = performance.now() - start - frame.at;
+          if (late > STALL_SHIFT_MS) {
+            lateMs = Math.max(lateMs, late);
+            start += late;
+          }
           const report = sendTouch(frame, frame.type !== "move");
           if (report) {
             reports.push(report);
@@ -136,7 +137,7 @@ export function openHidLink(options: HidLinkOptions): Promise<HidLink> {
           }
         }
         await Promise.all(reports);
-        return { lateMs: Math.round(lateMs), skipped };
+        return { lateMs: Math.round(lateMs) };
       } catch (error) {
         link.release();
         throw error;
