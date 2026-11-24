@@ -63,12 +63,19 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
   const records: StepRecord[] = [];
   let snapshot: Snapshot | null = null;
   let stale = true;
+  /**
+   * The snapshot was read during a pause, with the screen at rest. One read
+   * by a wait for an element may have caught it mid-animation. Drags do not
+   * change the screen, so a settled read stays good through a run of them.
+   */
+  let settled = false;
   /** Steps whose start was already checked against the current screen. */
   let checkedThrough = -1;
 
   const fresh = async (): Promise<Snapshot> => {
     snapshot = await deps.snapshot();
     stale = false;
+    settled = false;
     return snapshot;
   };
   const current = async (): Promise<Snapshot> => (stale || !snapshot ? fresh() : snapshot);
@@ -213,10 +220,12 @@ export async function runPlaybook(playbook: Playbook, deps: RunnerDeps, signal?:
           const next = steps[index + 1];
           const tapNext = next?.type === "tap" && !("point" in next.target);
           const runNext = next?.type === "drag" && index + 1 > checkedThrough && runNeedsScreen(index + 1);
-          if (!tapNext && !runNext) { await deps.sleep(step.ms); return; }
+          // A read can take seconds; one already taken at rest is still good.
+          if ((!tapNext && !runNext) || (!stale && settled)) { await deps.sleep(step.ms); return; }
           // Read the screen during the pause, so the next step need not.
           const started = deps.now();
           await Promise.all([deps.sleep(step.ms), fresh()]);
+          settled = true;
           const took = deps.now() - started;
           if (took > step.ms + 50) deps.log(`  note: reading the screen took ${took} ms, longer than this ${step.ms} ms wait`);
           return;

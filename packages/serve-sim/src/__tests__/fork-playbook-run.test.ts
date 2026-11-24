@@ -282,6 +282,24 @@ describe("runPlaybook", () => {
     expect(device.log.some((l) => l.includes("reading the screen took"))).toBe(false);
   });
 
+  test("after a run of strokes, the tap that follows needs no new read", async () => {
+    const device = fakeDevice();
+    const steps: PlaybookStep[] = [
+      ...journey.slice(0, 6),
+      { type: "wait", ms: 800 },
+      stroke(400, 600),
+      { type: "wait", ms: 150 },
+      stroke(420, 620),
+      { type: "wait", ms: 400 },
+      { type: "tap", target: { label: "next" } },
+    ];
+    const result = await runPlaybook(playbook(steps), device.deps);
+    expect(result.ok).toBe(true);
+    // Three waits for elements, and the read at rest before the strokes. None before the tap.
+    expect(device.snapshots).toBe(4);
+    expect(device.at).toBe("result");
+  });
+
   test("input the device refuses fails the step and lifts the finger", async () => {
     const device = fakeDevice({ failPlayAt: 0 });
     const result = await runPlaybook(playbook([{ type: "launch" }, { type: "tap", target: { id: "pick-photo" } }]), device.deps);
