@@ -12,6 +12,7 @@
 //   the bezel is off and the stream runs edge to edge.
 
 import { useSyncExternalStore } from "react";
+import { PRESSED_CURSOR_SVG, cursorCss } from "../../fork/cursor-svg";
 
 const SURFACE = '[data-testid="simulator-surface"]';
 const PRESSED_ATTR = "data-fork-pressed";
@@ -22,8 +23,7 @@ const STYLE_ID = "serve-sim-fork-viewer";
 export const HIDE_RESIZE_HANDLE_STORAGE_KEY = "serve-sim:hide-resize-handle";
 
 /** Upstream's finger cursor, a shade darker and more solid. */
-const PRESSED_CURSOR =
-  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Ccircle cx='12' cy='12' r='9' fill='rgba(125,125,125,0.6)' stroke='rgba(0,0,0,0.7)' stroke-width='1.25' filter='drop-shadow(0 1px 2px rgba(0,0,0,0.45))'/%3E%3C/svg%3E") 12 12, pointer`;
+const PRESSED_CURSOR = cursorCss(PRESSED_CURSOR_SVG);
 
 const CSS = `
 [data-testid="touch-indicator"] { display: none !important; }

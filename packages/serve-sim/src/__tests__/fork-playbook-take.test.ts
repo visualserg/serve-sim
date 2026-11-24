@@ -180,7 +180,7 @@ describe("recordTake", () => {
     ]);
     expect(readFileSync(join(result.dir, "take-2026-11-24-01-02-03.mp4"), "utf8")).toBe("MOVIE");
     const track = JSON.parse(readFileSync(join(result.dir, "pointer-track.json"), "utf8"));
-    expect(track).toMatchObject({ version: 1, device: "X", movie: "take-2026-11-24-01-02-03.mp4", source: "native", rotation: 0, marker: "finger" });
+    expect(track).toMatchObject({ version: 1, device: "X", movie: "take-2026-11-24-01-02-03.mp4", source: "native", rotation: 0, marker: "page" });
     expect(typeof track.movieStartedAt).toBe("string");
     expect(track.events.map((e: { e: string }) => e.e).filter((e: string) => e !== "move")).toEqual(["down", "up"]);
     expect(readFileSync(join(result.dir, "play.log"), "utf8")).toBe("[1/2] wait 10 ms\n");

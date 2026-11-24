@@ -295,7 +295,7 @@ export async function recordTake(folder: string, playbook: Playbook, server: Pla
     source: "native",
     movieStartedAt: originWall,
     rotation,
-    marker: "finger",
+    marker: "page",
   };
   writeFileSync(join(dir, "pointer-track.json"), JSON.stringify(track));
 

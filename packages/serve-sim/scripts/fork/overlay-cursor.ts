@@ -25,10 +25,11 @@
 // long recording risks the parser's recursion, while a balanced tree over the
 // same data is ~11 levels.
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { basename, join } from "path";
 import { cursorMovieName, type PointerSample, type PointerTrack } from "../../src/fork/pointer-track-format";
+import { CURSOR_SVG_SIZE, FINGER_CURSOR_SVG, PAGE_SCREEN_WIDTH_CSS, PRESSED_CURSOR_SVG } from "../../src/fork/cursor-svg";
 import { displayFrame, trackAlignment } from "../../src/fork/pointer-track-geometry";
 
 /** Grid the track is resampled onto before runs are merged. */
@@ -57,12 +58,6 @@ const MARKER = {
   /** Pointer while a button is held, outside a pinch: the same marker, dimmed
    * and a touch more solid so a press is legible without changing hue. */
   press: { fill: [188, 188, 188] as Rgb, rim: [115, 115, 115] as Rgb, alpha: 150 },
-  /** A scripted take's pointer (track.marker "finger"): it has to be found at
-   * a glance on any background, a white photo picker as much as a dark
-   * photo. White fill, mostly opaque, inside a dark rim. */
-  finger: { fill: [255, 255, 255] as Rgb, rim: [34, 34, 34] as Rgb, alpha: 165, rimAlpha: 215, rimWidth: 5 },
-  /** The same pressed: darker inside the same rim, as the cursor darkens. */
-  fingerPress: { fill: [150, 150, 150] as Rgb, rim: [34, 34, 34] as Rgb, alpha: 200, rimAlpha: 225, rimWidth: 5 },
 };
 /** Shared geometry, so the markers cannot drift apart in size. */
 const MARKER_RADIUS = 54;
@@ -291,19 +286,51 @@ const atY = (expr: string) => `(${expr})-overlay_h/2`;
 // Two sprites, not three. The pinch partner is the resting marker, so the
 // filtergraph splits that one input in two rather than rendering a duplicate.
 const sprites = mkdtempSync(join(tmpdir(), "serve-sim-cursor-"));
-const spriteFiles = [
-  ["cursor.png", sprite(track.marker === "finger" ? MARKER.finger : MARKER.cursor)],
-  ["press.png", sprite(track.marker === "finger" ? MARKER.fingerPress : MARKER.press)],
-].map(([name, spec]) => {
-  const path = join(sprites, name!);
+
+/** A sprite from a lavfi source (geq-drawn disc). */
+function lavfiSprite(name: string, spec: string): string {
+  const path = join(sprites, name);
   const made = Bun.spawnSync([
     "ffmpeg", "-y", "-v", "error",
-    "-f", "lavfi", "-i", spec!,
+    "-f", "lavfi", "-i", spec,
     "-frames:v", "1", path,
   ]);
   if (made.exitCode !== 0) throw new Error(`Could not render ${name}`);
   return path;
-});
+}
+
+/**
+ * The preview page's own pointer (track.marker "page"), rendered from the
+ * very SVG the page uses, at the size it has against the phone's screen
+ * there. Needs rsvg-convert (librsvg); without it, the same disc is drawn
+ * with geq, minus the shadow.
+ */
+function pageSprites(): string[] {
+  const side = Math.round(CURSOR_SVG_SIZE * W / PAGE_SCREEN_WIDTH_CSS);
+  const out: string[] = [];
+  for (const [name, svg] of [["cursor", FINGER_CURSOR_SVG], ["press", PRESSED_CURSOR_SVG]] as const) {
+    const svgPath = join(sprites, `${name}.svg`);
+    writeFileSync(svgPath, svg);
+    const pngPath = join(sprites, `${name}.png`);
+    const made = Bun.spawnSync(["rsvg-convert", "-w", String(side), "-h", String(side), svgPath, "-o", pngPath]);
+    if (made.exitCode !== 0) {
+      console.log("note      rsvg-convert is missing or failed; drawing the page's pointer without its shadow");
+      const k = side / CURSOR_SVG_SIZE;
+      const radius = Math.round(9.625 * k);
+      const rimWidth = Math.max(1, Math.round(1.25 * k));
+      return [
+        lavfiSprite("cursor.png", sprite({ fill: [255, 255, 255], rim: [0, 0, 0], alpha: 115, rimAlpha: 140, rimWidth }, radius)),
+        lavfiSprite("press.png", sprite({ fill: [125, 125, 125], rim: [0, 0, 0], alpha: 153, rimAlpha: 179, rimWidth }, radius)),
+      ];
+    }
+    out.push(pngPath);
+  }
+  return out;
+}
+
+const spriteFiles = track.marker === "page"
+  ? pageSprites()
+  : [lavfiSprite("cursor.png", sprite(MARKER.cursor)), lavfiSprite("press.png", sprite(MARKER.press))];
 
 /** Holds the first and last frame over the stretches simctl never wrote. */
 function padFilter(): string {

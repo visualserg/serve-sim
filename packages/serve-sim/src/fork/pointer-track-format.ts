@@ -52,11 +52,12 @@ export interface PointerTrack extends PointerTrackUpload {
   /** Clockwise display rotation stored on the movie's track (0, 90, 180, -90). */
   rotation?: number;
   /**
-   * How the overlay draws the pointer. Absent: the page's cursor, a light
-   * marker made to sit quietly over a mouse's path. "finger": a scripted
-   * take's pointer, which must read on any background.
+   * How the overlay draws the pointer. Absent: iOS's touch indicator, as
+   * toolbar captures have always had it. "page": exactly the pointer the
+   * preview page shows (its own SVG, at the size it has against the phone
+   * there), as a scripted take draws it.
    */
-  marker?: "finger";
+  marker?: "page";
 }
 
 /** Stop response header: where the server saved the movie (URI-encoded host path). */
