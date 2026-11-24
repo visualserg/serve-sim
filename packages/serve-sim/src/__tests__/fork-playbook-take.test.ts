@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import type { Playbook } from "../fork/playbook-format";
 import type { RunResult } from "../fork/playbook-run";
-import { DISPLAY_LATENCY_MS, recordTake, stepLines, takeName, touchEvents, uniqueTakeDir } from "../fork/playbook-take";
+import { DISPLAY_LATENCY_MS, recordTake, stepLines, takeName, TOUCH_LINGER_MS, TOUCH_MIN_SHOW_MS, touchEvents, uniqueTakeDir } from "../fork/playbook-take";
 
 const playbook: Playbook = {
   version: 1,
@@ -27,19 +27,41 @@ describe("take names", () => {
 });
 
 describe("touchEvents", () => {
-  test("the finger shows only while down: each frame is a move over the screen, a lift moves it off", () => {
+  test("the finger is drawn through a touch and a moment after it lifts", () => {
     const events = touchEvents([
       { frame: { at: 0, type: "begin", x: 0.1, y: 0.2 }, wallMs: 1_000 },
-      { frame: { at: 16, type: "move", x: 0.15, y: 0.2 }, wallMs: 1_016 },
-      { frame: { at: 33, type: "end", x: 0.2, y: 0.2 }, wallMs: 1_033 },
+      { frame: { at: 200, type: "move", x: 0.15, y: 0.2 }, wallMs: 1_200 },
+      { frame: { at: 400, type: "end", x: 0.2, y: 0.2 }, wallMs: 1_400 },
     ], 900);
     expect(events).toEqual([
       { t: 0, e: "move", x: 0.5, y: 0.5, over: false, alt: false },
       { t: 100, e: "move", x: 0.1, y: 0.2, over: true, alt: false },
-      { t: 116, e: "move", x: 0.15, y: 0.2, over: true, alt: false },
-      { t: 133, e: "move", x: 0.2, y: 0.2, over: true, alt: false },
-      { t: 133, e: "move", x: 0.2, y: 0.2, over: false, alt: false },
+      { t: 300, e: "move", x: 0.15, y: 0.2, over: true, alt: false },
+      { t: 500, e: "move", x: 0.2, y: 0.2, over: true, alt: false },
+      { t: 500 + TOUCH_LINGER_MS, e: "move", x: 0.2, y: 0.2, over: false, alt: false },
     ]);
+  });
+
+  test("a tap stays drawn long enough to be seen", () => {
+    const events = touchEvents([
+      { frame: { at: 0, type: "begin", x: 0.5, y: 0.9 }, wallMs: 1_000 },
+      { frame: { at: 40, type: "end", x: 0.5, y: 0.9 }, wallMs: 1_040 },
+    ], 1_000);
+    expect(events.at(-1)).toEqual({ t: TOUCH_MIN_SHOW_MS, e: "move", x: 0.5, y: 0.9, over: false, alt: false });
+  });
+
+  test("the next touch takes over a finger still lingering, and times never fall", () => {
+    const events = touchEvents([
+      { frame: { at: 0, type: "begin", x: 0.1, y: 0.1 }, wallMs: 1_000 },
+      { frame: { at: 40, type: "end", x: 0.1, y: 0.1 }, wallMs: 1_040 },
+      { frame: { at: 0, type: "begin", x: 0.8, y: 0.8 }, wallMs: 1_100 },
+      { frame: { at: 40, type: "end", x: 0.8, y: 0.8 }, wallMs: 1_140 },
+    ], 1_000);
+    const ts = events.map((e) => e.t);
+    expect(ts).toEqual([...ts].sort((a, b) => a - b));
+    // The first finger leaves at 100, when the second lands, not at 250.
+    const leaves = events.find((e) => e.e === "move" && !e.over && e.x === 0.1);
+    expect(leaves?.t).toBe(100);
   });
 });
 
@@ -138,9 +160,10 @@ describe("recordTake", () => {
     ]);
     expect(readFileSync(join(result.dir, "take-2026-11-24-01-02-03.mp4"), "utf8")).toBe("MOVIE");
     const track = JSON.parse(readFileSync(join(result.dir, "pointer-track.json"), "utf8"));
-    expect(track).toMatchObject({ version: 1, device: "X", movie: "take-2026-11-24-01-02-03.mp4", source: "native", rotation: 0 });
+    expect(track).toMatchObject({ version: 1, device: "X", movie: "take-2026-11-24-01-02-03.mp4", source: "native", rotation: 0, marker: "finger" });
     expect(typeof track.movieStartedAt).toBe("string");
     expect(track.events.filter((e: { over: boolean }) => e.over)).toHaveLength(2);
+    expect(track.events.at(-1)).toMatchObject({ over: false });
     expect(readFileSync(join(result.dir, "play.log"), "utf8")).toBe("[1/2] wait 10 ms\n");
   });
 

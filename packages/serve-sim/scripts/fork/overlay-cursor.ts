@@ -57,6 +57,11 @@ const MARKER = {
   /** Pointer while a button is held, outside a pinch: the same marker, dimmed
    * and a touch more solid so a press is legible without changing hue. */
   press: { fill: [188, 188, 188] as Rgb, rim: [115, 115, 115] as Rgb, alpha: 150 },
+  /** A scripted take's finger (track.marker "finger"): drawn only while a
+   * touch is down, so it has to be found at a glance on any background, a
+   * white photo picker as much as a dark photo. White fill, mostly opaque,
+   * inside a dark rim. */
+  finger: { fill: [255, 255, 255] as Rgb, rim: [34, 34, 34] as Rgb, alpha: 165, rimAlpha: 215, rimWidth: 5 },
 };
 /** Shared geometry, so the markers cannot drift apart in size. */
 const MARKER_RADIUS = 54;
@@ -210,21 +215,23 @@ function enableExpr(runs: Run[], want: (run: Run) => boolean): string {
 
 /** A stroked, filled disc as an rgba lavfi source: the system touch indicator. */
 function sprite(
-  { fill, rim: rimColour, alpha }: { fill: Rgb; rim: Rgb; alpha: number },
+  { fill, rim: rimColour, alpha, rimAlpha = alpha, rimWidth }: { fill: Rgb; rim: Rgb; alpha: number; rimAlpha?: number; rimWidth?: number },
   radius = MARKER_RADIUS,
-  rim = MARKER_RIM,
+  rim = rimWidth ?? MARKER_RIM,
 ): string {
   const size = radius * 2 + 2;
   const c = size / 2;
   const dist = `hypot(X-${c}\\,Y-${c})`;
+  const inRim = `gte(${dist}\\,${radius - rim})`;
   const colour = (index: number) =>
     rim > 0
-      ? `if(gte(${dist}\\,${radius - rim})\\,${rimColour[index]}\\,${fill[index]})`
+      ? `if(${inRim}\\,${rimColour[index]}\\,${fill[index]})`
       : String(fill[index]);
+  const opacity = rim > 0 && rimAlpha !== alpha ? `if(${inRim}\\,${rimAlpha}\\,${alpha})` : String(alpha);
   return (
     `color=c=black:s=${size}x${size},format=rgba,` +
     `geq=r='${colour(0)}':g='${colour(1)}':b='${colour(2)}':` +
-    `a='if(lte(${dist}\\,${radius})\\,${alpha}\\,0)'`
+    `a='if(lte(${dist}\\,${radius})\\,${opacity}\\,0)'`
   );
 }
 
@@ -284,7 +291,7 @@ const atY = (expr: string) => `(${expr})-overlay_h/2`;
 // filtergraph splits that one input in two rather than rendering a duplicate.
 const sprites = mkdtempSync(join(tmpdir(), "serve-sim-cursor-"));
 const spriteFiles = [
-  ["cursor.png", sprite(MARKER.cursor)],
+  ["cursor.png", sprite(track.marker === "finger" ? MARKER.finger : MARKER.cursor)],
   ["press.png", sprite(MARKER.press)],
 ].map(([name, spec]) => {
   const path = join(sprites, name!);

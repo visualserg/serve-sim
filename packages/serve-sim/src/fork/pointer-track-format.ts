@@ -51,6 +51,12 @@ export interface PointerTrack extends PointerTrackUpload {
   movieStartedAt: string | null;
   /** Clockwise display rotation stored on the movie's track (0, 90, 180, -90). */
   rotation?: number;
+  /**
+   * How the overlay draws the pointer. Absent: the page's cursor, a light
+   * marker made to sit quietly over a mouse's path. "finger": a touch
+   * indicator for scripted takes, which must read on any background.
+   */
+  marker?: "finger";
 }
 
 /** Stop response header: where the server saved the movie (URI-encoded host path). */

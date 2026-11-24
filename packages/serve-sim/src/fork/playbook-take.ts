@@ -74,19 +74,36 @@ export interface SentTouch {
   wallMs: number;
 }
 
+/** A touch shorter than this stays drawn this long from its start: a 40 ms tap is otherwise two frames. */
+export const TOUCH_MIN_SHOW_MS = 250;
+/** The finger stays drawn this long after it lifts, as a fingertip leaves the glass. */
+export const TOUCH_LINGER_MS = 80;
+
 /**
- * The touches as a pointer track. A finger is drawn only while it is down:
- * every touch frame is a move over the screen, and a lift moves it off. The
- * overlay's resting marker is iOS's own touch indicator, so no press state
- * is recorded.
+ * The touches as a pointer track. A finger is drawn only around a touch:
+ * every touch frame is a move over the screen, and a while after the lift
+ * (long enough that a tap can be seen, see TOUCH_MIN_SHOW_MS) it moves off,
+ * unless the next touch has begun by then. No press state is recorded: the
+ * finger marker is drawn the same throughout.
  */
 export function touchEvents(sent: SentTouch[], startWallMs: number): PointerSample[] {
   const events: PointerSample[] = [{ t: 0, e: "move", x: 0.5, y: 0.5, over: false, alt: false }];
+  let touchStart = 0;
+  let off: PointerSample | null = null;
   for (const { frame, wallMs } of sent) {
     const t = Math.max(0, wallMs - startWallMs);
+    if (frame.type === "begin") {
+      // The previous finger leaves when this one lands, if it was still shown.
+      if (off) events.push({ ...off, t: Math.min(off.t, t) });
+      off = null;
+      touchStart = t;
+    }
     events.push({ t, e: "move", x: frame.x, y: frame.y, over: true, alt: false });
-    if (frame.type === "end") events.push({ t, e: "move", x: frame.x, y: frame.y, over: false, alt: false });
+    if (frame.type === "end") {
+      off = { t: Math.max(t + TOUCH_LINGER_MS, touchStart + TOUCH_MIN_SHOW_MS), e: "move", x: frame.x, y: frame.y, over: false, alt: false };
+    }
   }
+  if (off) events.push(off);
   return events;
 }
 
@@ -225,6 +242,7 @@ export async function recordTake(folder: string, playbook: Playbook, server: Pla
     source: "native",
     movieStartedAt: originWall,
     rotation,
+    marker: "finger",
   };
   writeFileSync(join(dir, "pointer-track.json"), JSON.stringify(track));
 
