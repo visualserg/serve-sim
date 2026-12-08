@@ -12,7 +12,7 @@ xcrun simctl list devices booted
 serve-sim --list -q
 ```
 
-3. If a serve-sim server is already running for the device you need, use it. Pass `-d <udid|name>` when more than one simulator is booted, and `--url` / `SERVE_SIM_URL` (plus `--auth-token` / `SERVE_SIM_AUTH_TOKEN` when the preview requires it) instead of starting another server.
+3. If a serve-sim server is already running for the device you need, use it. Pass `-d <udid|name>` when more than one simulator is booted, and `--url` / `SERVE_SIM_URL` (plus `--auth-token` / `SERVE_SIM_AUTH_TOKEN` when the preview requires it) instead of starting another server. On a machine without a simulator (Linux, a cloud agent), `serve-sim connect <url>` saves the remote URL so you can drop `--url`; `serve-sim screenshot` and `serve-sim open <url>` work remotely too ([docs/remote.md](https://github.com/EvanBacon/serve-sim/blob/main/docs/remote.md)).
 4. If you must start a server, use `--detach -q` and pick a **free** `--port`. Do not assume 3200 or 3100 are yours: those are only the defaults, and a person may already be previewing there. Print the returned `url` so they can open it.
 5. Do not `serve-sim --kill` a helper you did not start, unless the user asked you to stop it.
 
@@ -50,7 +50,7 @@ serve-sim settle                    # after openurl or any other action: wait, d
 
 If the ref is unknown, stale, or offscreen, the command exits 1 (`unknown_ref` / `stale_ref` / `offscreen` on stderr) and **nothing is tapped**. Take a new snapshot and retry. Never guess a coordinate because a lookup missed. A `503 input_shadowed` means Device Hub has disconnected legacy input: follow the `repair-input` path below, not a re-snapshot loop.
 
-Use `serve-sim tap <x> <y>` only when there is no accessibility target (a game canvas, a raw screenshot point). Coordinates are normalized 0..1, origin top-left. Prefer `tap` over `gesture` for a single-shot tap: two separate `gesture` begin/end calls open two WebSockets and often register as a long-press. Use `gesture` only for a drag or a multi-step sequence that must share one socket.
+Use `serve-sim tap <x> <y>` only when there is no accessibility target (a game canvas, a raw screenshot point). Coordinates are normalized 0..1, origin top-left. Prefer `tap` over `gesture` for a single-shot tap: with two separate `gesture` begin/end calls the finger stays down between them, so they often register as a long-press. Use `gesture` only for a drag or a multi-step sequence, sent as one JSON array in a single call.
 
 `--timeout` (default 3000 ms, max 30000) is a hard limit on settle. `settled: false` with `reason: "timeout"` still returns the current tree and exits 0. After a reboot, a SpringBoard restart, or an app relaunch, do not rely on old refs; take a fresh `ax --refs`.
 

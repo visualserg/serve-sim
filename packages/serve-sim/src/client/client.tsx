@@ -55,7 +55,7 @@ import {
 import { WebKitDevtoolsPanel } from "./components/webkit-devtools-panel";
 import { useMediaDrop } from "./hooks/use-media-drop";
 import { useMjpegStream } from "./hooks/use-mjpeg-stream";
-import type { StreamError } from "./utils/stream-retry";
+import { STREAM_READ_IDLE_MS, type StreamError } from "./utils/stream-retry";
 import { useAvccStream } from "./hooks/use-avcc-stream";
 import { useResizableWidth } from "./hooks/use-resizable-width";
 import { useRecordingToast, useScreenshotToast } from "./hooks/use-screenshot-toast";
@@ -75,8 +75,8 @@ import { matchDeviceDisplay, screenshotDisplayName } from "../device-displays";
 import {
   avccFallbackReducer,
   initialAvccFallback,
-  AVCC_FRAME_TIMEOUT_MS,
 } from "./avcc-fallback";
+import { useAvccStartupFallback } from "./hooks/use-avcc-startup-fallback";
 import { fileExtension } from "./utils/drop";
 import { hostAction, noHostShell, openHostEventStream } from "./utils/exec";
 import { hidUsageForCode } from "./utils/hid";
@@ -570,7 +570,7 @@ function AppWithConfig({
   const serverForcesMjpeg = config.codec === "mjpeg";
   const useAvccVideo =
     !serverForcesMjpeg && avcc.supported && !avccFallback.fellBack && !preferMjpeg && !forceMjpeg && codecPreference !== "mjpeg";
-  const mjpeg = useMjpegStream(foldable || useAvccVideo ? null : config.streamUrl);
+  const mjpeg = useMjpegStream(foldable || useAvccVideo ? null : config.streamUrl, undefined, STREAM_READ_IDLE_MS);
   const [duoStreamError, setDuoStreamError] = useState<StreamError | null>(null);
   const streamError = foldable ? duoStreamError : useAvccVideo ? null : mjpeg.error;
 
@@ -587,14 +587,13 @@ function AppWithConfig({
     if (useAvccVideo && streaming) dispatchAvccFallback("frame");
   }, [useAvccVideo, streaming]);
   // One-shot startup window; on expiry fall back unless a frame already landed.
-  useEffect(() => {
-    if (!useAvccVideo) return;
-    const timer = setTimeout(
-      () => dispatchAvccFallback("timeout"),
-      AVCC_FRAME_TIMEOUT_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [useAvccVideo, config.streamUrl]);
+  // Short on loopback; through a tunnel/proxy a long safety net instead.
+  useAvccStartupFallback({
+    active: useAvccVideo,
+    streamUrl: config.streamUrl,
+    pageHostname: window.location.hostname,
+    dispatch: dispatchAvccFallback,
+  });
   const [duoProjection, setDuoProjection] = useState<DuoProjection | null>(null);
   const [liveStreamConfig, setLiveStreamConfig] = useState<StreamConfig | null>(null);
   // Screen config now arrives over the input WebSocket (pushed by the helper on
