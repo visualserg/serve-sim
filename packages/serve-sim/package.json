@@ -1,6 +1,6 @@
 {
   "name": "serve-sim",
-  "version": "0.1.50",
+  "version": "0.1.51",
   "type": "module",
   "author": {
     "name": "Evan Bacon",
@@ -28,6 +28,7 @@
     "dist/serve-sim-cli.js",
     "dist/middleware.js",
     "dist/middleware.cjs",
+    "dist/types/**/*.d.ts",
     "dist/simcam/libSimCameraInjector.dylib",
     "dist/simcam/serve-sim-camera-helper",
     "dist/simax/serve-sim-ax-settings",
@@ -79,6 +80,7 @@
     "src/simctl.ts",
     "src/state.ts",
     "src/touch-remap.ts",
+    "src/ui-request.ts",
     "src/ui-settings.ts",
     "src/client/simulator/orientation.ts",
     "src/client/types.ts",
@@ -106,13 +108,13 @@
   ],
   "exports": {
     "./middleware": {
+      "types": "./dist/types/middleware.d.ts",
       "require": "./dist/middleware.cjs",
-      "import": "./dist/middleware.js",
-      "types": "./src/middleware.ts"
+      "import": "./dist/middleware.js"
     },
     "./state": {
-      "import": "./src/state.ts",
-      "types": "./src/state.ts"
+      "types": "./dist/types/state.d.ts",
+      "import": "./src/state.ts"
     }
   },
   "scripts": {
